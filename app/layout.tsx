@@ -50,7 +50,8 @@ export const metadata: Metadata = {
     url: "/",
     title: TITLE,
     description: DESCRIPTION,
-    siteName: NAME,
+    // The family name, as on every онова за app
+    siteName: "онова за",
     images: [
       {
         url: "/opengraph-image.png",

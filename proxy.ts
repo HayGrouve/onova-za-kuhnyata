@@ -9,6 +9,9 @@ const isPublicRoute = createRouteMatcher([
   "/about",
   "/recipe(.*)",
   "/profile/(.*)",
+  // robots.txt for crawlers; there is no sitemap, so that one gets a plain 404
+  "/robots.txt",
+  "/sitemap.xml",
 ]);
 
 const isProtectedRoute = createRouteMatcher([

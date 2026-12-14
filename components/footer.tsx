@@ -20,8 +20,18 @@ export function Footer() {
   return (
     <footer className="border-t bg-background">
       <div className="container mx-auto px-4 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-muted-foreground">
-        <p>&copy; {new Date().getFullYear()} Онова за кухнята</p>
-        <nav className="flex items-center gap-4">
+        <div className="flex flex-col items-center gap-1 sm:items-start">
+          <p>&copy; {new Date().getFullYear()} Онова за кухнята</p>
+          {/* The way back to the hub with the other онова за apps */}
+          <a
+            href="https://onovaza.com/"
+            className="-mx-1 inline-flex min-h-8 items-center rounded-sm px-1 underline decoration-muted-foreground/40 underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            Още онова за… на onovaza.com
+          </a>
+        </div>
+        {/* Wraps on narrow phones instead of running off the edge */}
+        <nav className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
           {links.map(({ href, label }) => (
             <Link
               key={href}
