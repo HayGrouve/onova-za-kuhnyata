@@ -27,12 +27,17 @@ export async function generateMetadata({
       return { title: own ? own.title : "Няма такава рецепта" };
     }
 
+    // A page's openGraph replaces the layout's whole, so the site name and
+    // the page's own address are repeated here.
     return {
       title: recipe.title,
       description: recipe.description,
+      alternates: { canonical: `/recipe/${recipeId}` },
       openGraph: {
         title: recipe.title,
         description: recipe.description,
+        url: `/recipe/${recipeId}`,
+        siteName: "онова за",
         type: "article",
         authors: recipe.authorName ? [recipe.authorName] : undefined,
       },
