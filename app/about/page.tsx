@@ -4,7 +4,20 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import Image from "next/image";
 
-export const metadata: Metadata = { title: "За кухнята" };
+// A page's openGraph replaces the layout's whole, so it carries the site
+// name, its own address and the shared image again.
+export const metadata: Metadata = {
+  title: "За кухнята",
+  alternates: { canonical: "/about" },
+  openGraph: {
+    type: "website",
+    locale: "bg_BG",
+    url: "/about",
+    title: "За кухнята",
+    siteName: "онова за",
+    images: [{ url: "/opengraph-image.png", width: 1200, height: 630 }],
+  },
+};
 
 export default function AboutPage() {
   return (
