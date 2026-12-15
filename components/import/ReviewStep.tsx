@@ -32,7 +32,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { compressImage } from "@/lib/image-utils";
 import { PREDEFINED_TAGS, RECIPE_LIMITS } from "@/lib/constants";
 import { cn, pluralize, scrollBehavior } from "@/lib/utils";
-import { DIFFICULTIES, difficultyLabel, tagLabel } from "@/lib/labels";
+import { DIFFICULTIES, difficultyLabel, tagLabel, visibilityHint } from "@/lib/labels";
 import { FormSection, type SectionMeta } from "./FormSection";
 import {
   errorMessage,
@@ -711,9 +711,16 @@ function ExtrasEditor({
       <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
         <div>
           <Label htmlFor="import-public">Публична</Label>
-          <p className="text-xs text-muted-foreground">Всеки с линка може да я види.</p>
+          <p id="import-public-hint" className="text-xs text-muted-foreground">
+            {visibilityHint(form.isPublic)}
+          </p>
         </div>
-        <Switch id="import-public" checked={form.isPublic} onCheckedChange={(isPublic) => setForm({ isPublic })} />
+        <Switch
+          id="import-public"
+          aria-describedby="import-public-hint"
+          checked={form.isPublic}
+          onCheckedChange={(isPublic) => setForm({ isPublic })}
+        />
       </div>
     </div>
   );

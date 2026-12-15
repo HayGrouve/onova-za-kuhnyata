@@ -83,7 +83,7 @@ import {
 import { compressImage } from "@/lib/image-utils";
 import { PREDEFINED_TAGS } from "@/lib/constants";
 import { cn, hasFinePointer, pluralize, scrollBehavior } from "@/lib/utils";
-import { DIFFICULTIES, difficultyLabel, tagLabel } from "@/lib/labels";
+import { DIFFICULTIES, difficultyLabel, tagLabel, visibilityHint } from "@/lib/labels";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -361,9 +361,7 @@ function ExtrasFields({ form }: SectionFormProps) {
           <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
             <div className="space-y-0.5">
               <FormLabel>Публична</FormLabel>
-              <FormDescription>
-                Всеки с линка може да види рецептата.
-              </FormDescription>
+              <FormDescription>{visibilityHint(field.value)}</FormDescription>
             </div>
             <FormControl>
               <Switch checked={field.value} onCheckedChange={field.onChange} />
