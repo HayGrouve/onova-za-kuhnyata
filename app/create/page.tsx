@@ -824,8 +824,11 @@ function CreateRecipeContent() {
   const values = useWatch({ control: form.control });
 
   // Warn before throwing away edits: on reload/close, Cancel, in-app links and Back.
-  const { isDirty, isSubmitSuccessful } = form.formState;
-  const hasUnsavedChanges = (isDirty || imageFile !== null) && !isSubmitSuccessful;
+  // `isSubmitSuccessful` can't tell us it was saved: onSubmit handles its own
+  // errors, so the form counts a failed save as a success too.
+  const [saved, setSaved] = useState(false);
+  const { isDirty } = form.formState;
+  const hasUnsavedChanges = (isDirty || imageFile !== null) && !saved;
   const [confirmLeave, setConfirmLeave] = useState(false);
   // What "Изхвърли" does: go back (Cancel, Back button) or follow the clicked link
   const discardRef = useRef<() => void>(() => {});
@@ -958,6 +961,7 @@ function CreateRecipeContent() {
       }
 
       clearTimeout(slowSave);
+      setSaved(true);
       toast.success(editId ? "Рецептата е запазена" : "Рецептата е създадена");
       // Replace the editor in history, so Back from the recipe doesn't reopen it
       router.replace(`/recipe/${savedId}`);
