@@ -81,9 +81,9 @@ export default function AboutPage() {
             <div className="bg-background w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-4">
               <Heart className="h-6 w-6 text-primary" />
             </div>
-            <h3 className="text-xl font-semibold mb-2">Само твои</h3>
+            <h3 className="text-xl font-semibold mb-2">Публични или лични</h3>
             <p className="text-muted-foreground">
-              Рецептите са лични, докато сам не решиш да ги покажеш на всички.
+              Новите рецепти са публични и се виждат с името ти. Ако искаш някоя само за себе си, направи я лична.
             </p>
           </div>
           <div className="bg-card border rounded-xl p-6 text-center hover:shadow-lg transition-shadow">

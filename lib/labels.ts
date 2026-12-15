@@ -89,3 +89,9 @@ export function mealTypeLabel(value: string) {
 export function dayLabel(value: string) {
   return lookup(DAY_LABELS, value);
 }
+
+/** Hint next to the "Публична" switch: who sees the recipe as it is set now. */
+export const visibilityHint = (isPublic: boolean) =>
+  isPublic
+    ? "Всички я виждат заедно с името ти. Изключи, ако я искаш само за себе си."
+    : "Само ти я виждаш.";
