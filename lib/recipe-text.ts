@@ -8,15 +8,18 @@ import { NUMBER as AMOUNT, parseNumber } from "./quantities";
 
 const UNIT =
   "seconds?|secs?|minutes?|mins?|hours?|hrs?|секунди|секунда|сек|минути|минута|мин|часа|час|ч";
-// Whole, decimal or with a fraction: "1/2", "1 1/2", "1½"
-const NUMBER = `(?:${AMOUNT})`;
+const SLASH = String.raw`\s{0,2}[/⁄]\s{0,2}`;
+// Whole, decimal or with a fraction: "1/2", "1 / 2", "1 1/2", "1½"
+const NUMBER = String.raw`(?:(?:\d+\s+)?\d+${SLASH}\d+|${AMOUNT})`;
+const FRACTION = String.raw`\d${SLASH}\d|[⅛¼⅓½⅔¾]`;
 
 // One amount and its unit: "10 мин", "6-8 минути", "2 и половина часа", "1 и 1/2 час",
 // "половин час", or the bare "час" that opens "час и половина"
 const TIME_PATTERN = new RegExp(
-  String.raw`(?:(?<!\d[/⁄])(?<number>${NUMBER})(?:\s*(?:-|–|to|до)\s*${NUMBER})?(?:\s+и\s+(?<part>половина|\d[/⁄]\d|[⅛¼⅓½⅔¾]))?\s*` +
+  String.raw`(?:(?<!\d${SLASH})(?<number>${NUMBER})(?:\s*(?:-|–|to|до)\s*${NUMBER})?(?:\s+и\s+(?<part>половина|${FRACTION}))?\s*` +
     String.raw`|(?<!\p{L})(?:(?<half>половин)\s+|(?:(?:един|една)\s+)?(?=(?:час|минута)\s+и\s)))` +
-    String.raw`(?<unit>${UNIT})(?!\p{L})`,
+    // "1 ч.л. сол" and "2 ч. ч. мляко" are spoons and cups
+    String.raw`(?<unit>${UNIT})(?!\p{L}|\.?\s?[лч](?!\p{L}))`,
   "giu"
 );
 
@@ -26,7 +29,11 @@ const JOINT = /^\s*(?:(?:и|and)\s+)?$/iu;
 const JOINT_AFTER_SHORT = /^\.?\s*(?:(?:и|and)\s+)?$/iu;
 const SHORT_UNIT = /(?<!\p{L})(?:ч|мин|сек|hrs?|mins?|secs?)$/iu;
 const AND_MORE = new RegExp(String.raw`^\s+и\s+${NUMBER}(?:\s*(?:-|–|до)\s*${NUMBER})?\s*(?:мин|сек)`, "iu");
-const AND_HALF = /^\s+и\s+половина(?!\p{L})/iu;
+// "1 час и половина", "1 час и ½", but not "1 час и ½ чаша мляко" or "1 час и 1/2 час"
+const AND_HALF = new RegExp(
+  String.raw`^\s+и\s+(?:половина(?!\p{L})|(?<part>${FRACTION})(?=\s*(?:$|[.,;:!?)]|(?:на|в|във|до|при|под|с|със|и|или|за|после|докато|като|без)\s)))`,
+  "iu"
+);
 
 const COOKING_VERBS = [
   "simmer", "bake", "boil", "cook", "fry", "sear", "roast", "rest", "marinate",
@@ -50,12 +57,14 @@ function secondsIn(unit: string): number {
   return 60;
 }
 
-const partOf = (text: string) => (/половина/i.test(text) ? 0.5 : parseNumber(text));
+/** "1 / 2" -> "1/2" */
+const tight = (number: string) => number.replace(/\s*([/⁄])\s*/, "$1");
+const partOf = (text: string) => (/половина/i.test(text) ? 0.5 : parseNumber(tight(text)));
 
 /** A slash is a fraction ("3/4 час") or, for some, a range ("10/12 минути", "3/4 мин"). */
 function amountOf(number: string, unitSeconds: number): number {
-  const slash = /^(\d+)[/⁄](\d+)$/.exec(number);
-  if (!slash) return parseNumber(number);
+  const slash = /^(\d+)[/⁄](\d+)$/.exec(tight(number));
+  if (!slash) return parseNumber(tight(number));
   const [low, high] = [Number(slash[1]), Number(slash[2])];
   if (low >= high) return NaN; // "24/7"
   const isFraction = [2, 3, 4].includes(high) && (low === 1 || unitSeconds === 3600);
@@ -92,7 +101,7 @@ function findTimes(step: string): Time[] {
     const tail = AND_HALF.exec(step.slice(end));
     if (tail && !half && !part) {
       end += tail[0].length;
-      seconds += size / 2;
+      seconds += Math.round(size * partOf(tail.groups?.part ?? "половина"));
       openUnit = 0;
     } else {
       // "час и 2 яйца" isn't a time: a bare unit needs minutes after it
