@@ -12,6 +12,14 @@ export default function manifest(): MetadataRoute.Manifest {
     // Also the splash screen color on Android; matches the icon backdrop.
     background_color: "#0a0a0a",
     theme_color: "#0a0a0a",
+    // "Споделяне" on Android: a link or text from another app opens in import.
+    // Most apps put the link inside `text`, not `url`.
+    share_target: {
+      action: "/import",
+      method: "GET",
+      enctype: "application/x-www-form-urlencoded",
+      params: { title: "title", text: "text", url: "url" },
+    },
     icons: [
       {
         src: "/icons/icon-192.png",

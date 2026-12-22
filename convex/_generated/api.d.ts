@@ -31,6 +31,7 @@ import type * as recipes from "../recipes.js";
 import type * as safeFetch from "../safeFetch.js";
 import type * as seed from "../seed.js";
 import type * as shoppingList from "../shoppingList.js";
+import type * as sitemap from "../sitemap.js";
 import type * as storageCleanup from "../storageCleanup.js";
 import type * as users from "../users.js";
 
@@ -64,6 +65,7 @@ declare const fullApi: ApiFromModules<{
   safeFetch: typeof safeFetch;
   seed: typeof seed;
   shoppingList: typeof shoppingList;
+  sitemap: typeof sitemap;
   storageCleanup: typeof storageCleanup;
   users: typeof users;
 }>;
