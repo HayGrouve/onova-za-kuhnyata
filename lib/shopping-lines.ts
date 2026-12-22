@@ -7,24 +7,66 @@
 //   mergeLines(["50 г масло", "2 с.л. масло"])  -> "50 г масло + 2 с.л."
 //
 // When in doubt two lines stay apart: two rows are clear, a wrong sum isn't.
-import { foldText, foldWord, ingredientWords } from "./bg-words";
+import { foldText, foldWord, ingredientWords, isFiller } from "./bg-words";
 import { parseAmounts, renderLine, type Amount } from "./quantities";
 
 // --- Which product a line names -------------------------------------------------
 
 const stems = (words: string) => new Set(words.split(/\s+/).filter(Boolean).map(foldWord));
 
-/** Words `ingredientWords` drops as filler, but that change what you buy. */
-const STATES = stems(`
-  замразен сушен сух млян смлян стрит варен сварен печен изпечен запечен пържен млад
-  консервиран frozen dried canned ground crushed cooked
+/**
+ * Filler that never changes what you buy: units, counts, sizes, small words and
+ * what you do to it at home. Any other word `ingredientWords` drops ("прах",
+ * "сушен", "консерва", "замразен") makes it another product, also one added to
+ * that list later: when in doubt, lines stay apart.
+ */
+const HARMLESS = stems(`
+  гр грам грама кг килограм килограма кило мл милилитър милилитра литър литра дл сл чл чч кч
+  бр брой броя броячка лъжица лъжици лъжичка лъжички супена супени чаена чаени кафена кафени
+  чаша чаши чашка купа купичка щипка щипки шепа шепи стрък стръка стръкове връзка връзки
+  връзчица скилидка скилидки глава глави главичка пакет пакета пакетче пакетчета плик пликче
+  кутия кутии кутийка бутилка бутилки кофичка опаковка парче парчета парченце филия филии резен
+  резени лист листа листо листенца капка капки порция порции доза количество кубче кубчета
+  ивица ивици кръгче кръгчета шайба шайби
+  един една едно два две три четири пет шест седем осем девет десет половин половина половинка
+  четвърт четвъртинка няколко малко много повече още около приблизително поне колкото може
+  на от със към или по до при като се да не си ти го ги тип вид степен
+  вкус желание нужда необходимост избор украса поръсване сервиране намазване
+  малък малка малки големи голям голяма среден средна средно хубав качествен български любим
+  зрял зряла зрели нарязан накълцан кълцан настърган счукан пресован измит почистен изчистен
+  отцеден накиснат охладен студен топъл топла хладък разтопен размекнат омекнал разбит пресят
+  стайна температура
+  a an the of to or and with for in on at from some few about
+  g gr gram kg kilo kilogram ml l liter litre cup tsp teaspoon tbsp tbs tablespoon oz ounce lb
+  pound pint quart bottle pack packet package pkg bag box bunch head slice piece stalk sprig rib
+  pinch dash handful scoop small medium large big half ripe finely roughly thinly freshly
+  melted softened beaten packed cold warm hot all purpose optional taste serve serving garnish
 `);
-/** "пресен лук" is spring onion and "прясна мая" isn't dry yeast; "прясно мляко" is just milk. */
-const FRESH = foldWord("пресен");
-const FRESH_MATTERS = stems("лук чесън мая картоф");
+/** Only a note after the product ("2 картофа, обелени"); before it, how it's sold ("белени бадеми"). */
+const NOTES = stems("обелен белен цял цели peeled chopped minced sliced diced grated crushed");
+/** Kept by `ingredientWords` only when nothing else names the product, but juice isn't the fruit. */
+const PARTS_OF_IT = stems("juice zest");
+/** Harmless words that aren't next to these: iced tea, stock cubes, chocolate chips, gelatine sheets. */
+const KINDS_OF: [string, Set<string>][] = [
+  ["студен", stems("чай кафе")],
+  ["кубче", stems("бульон")],
+  ["капка", stems("шоколад")],
+  ["лист", stems("желатин")],
+  ["cold", stems("tea coffee")],
+].map(([word, products]) => [foldWord(word as string), products as Set<string>]);
+const FRESH = stems("пресен fresh");
+/** Sold fresh anyway, so saying it changes nothing. "Пресен лук" and "пресен босилек" do. */
+const ALWAYS_FRESH = stems(`
+  мляко яйце магданоз домат краставица маруля айсберг спанак чушка морков ягода лимон месо кайма
+  eggs milk parsley tomatoes lettuce spinach carrots lemons
+`);
+/** Coarse salt, thin pastry sheets, small onions; not "2 едри домата" or "на ситни кубчета". */
+const GRADE =
+  /(?<!\p{L})(едър|едра|едри|ситен|ситна|ситни|дребен|дребна|дребни|тънък|тънка|тънки|дебел|дебела|дебели)(?!\p{L})(?!\s+(?:кубч|ивиц|кръгч|парч|шайб|фили|резен|лент|пръч|кол[еа]))/gu;
 
 /** Left over from a preparation note ("масло, меко") or a unit. */
-const LEFTOVERS = stems("меко мек мека отделно допълнително lbs");
+const LEFTOVERS = stems("меко мек мека натрошен отделно допълнително lbs");
+const SIZES = stems("едър ситен дребен тънък дебел");
 
 /** "за поръсване" says how it's used; "сос за паста" says which one to buy. */
 const USES = stems(`
@@ -44,9 +86,25 @@ export function productKey(line: string): string {
   if (words.size === 0) return "";
   const text = normal(line);
   // "олио за пържене" isn't fried
-  for (const word of foldText(text.replace(/(?<!\p{L})за\s+\p{L}+/gu, " "))) {
-    if (STATES.has(word)) words.add(`~${word}`);
-    if (word === FRESH && [...words].some((w) => FRESH_MATTERS.has(w))) words.add(`~${word}`);
+  const bare = text.replace(/(?<!\p{L})за\s+\p{L}+/gu, " ");
+  const main = new Set(foldText(bare.split(",")[0]));
+  for (const word of foldText(bare)) {
+    if (PARTS_OF_IT.has(word)) words.add(word);
+    if (!isFiller(word) || HARMLESS.has(word) || SIZES.has(word)) continue;
+    if (NOTES.has(word) && !main.has(word)) continue;
+    if (FRESH.has(word) && named.some((w) => ALWAYS_FRESH.has(w))) continue;
+    words.add(`~${word}`);
+  }
+  for (const [word, products] of KINDS_OF) {
+    if (main.has(word) && named.some((w) => products.has(w))) words.add(`~${word}`);
+  }
+  // Folds like "филия", a slice
+  if (/(?<!\p{L})филе/u.test(text)) words.add("филе");
+  // Folds like "рак"
+  if (/(?<!\p{L})ракия/u.test(text)) words.add("ракия");
+  // A size right after the number counts pieces, anywhere else it's a kind
+  for (const { 1: grade, index } of bare.matchAll(GRADE)) {
+    if (!/[\d⅛¼⅓½⅔¾]\s*$/.test(bare.slice(0, index))) words.add(`~${foldWord(grade)}`);
   }
   // "домати в собствен сок", "мляко без лактоза", "сос за паста"
   for (const [, how, what] of text.matchAll(/(?<!\p{L})(в|във|без|за)\s+(\p{L}[\p{L}\s]*)/gu)) {
@@ -88,15 +146,27 @@ const NUMBER_WORDS: Record<string, string> = {
 };
 const NUMBER_WORD = new RegExp(`^(${Object.keys(NUMBER_WORDS).join("|")})(?!\\p{L})`, "iu");
 const SIZE =
-  /(?<=[\d⅛¼⅓½⅔¾])\s+(?:(?:голям(?:а|о)?|големи|малък|малка|малко|малки|сред(?:ен|на|но|ни)|ед(?:ър|ра|ро|ри)|дреб(?:ен|на|но|ни)|large|medium|small|big)\s+)+/giu;
+  /(?<=[\d⅛¼⅓½⅔¾])(?:\s+(?:голям(?:а|о)?|големи|малък|малка|малко|малки|сред(?:ен|на|но|ни)|ед(?:ър|ра|ро|ри)|дреб(?:ен|на|но|ни)|large|medium|small|big)(?!\p{L}))+/giu;
+/** The form every size takes after more than one, by its fold. */
+const PLURAL_SIZES = new Map(
+  ["големи", "малки", "средни", "едри", "дребни", "large", "medium", "small", "big"].map((w) => [foldWord(w), w])
+);
 
-/** "една голяма глава лук" -> "1 глава лук", so the amount parser sees the unit. */
+/**
+ * "една голяма глава лук" -> "1 глава лук", so the amount parser sees the unit.
+ * The size goes back in when the sum is written.
+ */
 function tidy(line: string) {
-  return line
+  let size: string | undefined;
+  const tidied = line
     .replace(/\s+/g, " ")
     .trim()
     .replace(NUMBER_WORD, (word) => NUMBER_WORDS[word.toLowerCase()])
-    .replace(SIZE, " ");
+    .replace(SIZE, (words) => {
+      size = words.trim().toLowerCase();
+      return "";
+    });
+  return { line: tidied, size };
 }
 
 type Reading = {
@@ -112,6 +182,8 @@ type Reading = {
   high: number;
   /** Where the number starts */
   index: number;
+  /** "голяма", as written after the number */
+  size?: string;
 };
 
 /**
@@ -119,7 +191,7 @@ type Reading = {
  * when it says it in a way that can't be added up ("1 кг + 200 г", "2 х 400 г").
  */
 function readQuantity(raw: string): Reading | null | "unclear" {
-  const line = tidy(raw);
+  const { line, size } = tidy(raw);
   let from = 0;
   const placed = parseAmounts(line).flatMap((amount) => {
     const index = line.indexOf(amount.text, from);
@@ -152,8 +224,8 @@ function readQuantity(raw: string): Reading | null | "unclear" {
     if (next && OTHER_UNITS.has(foldWord(next))) unit = foldWord(next);
   }
   // A 400 g can isn't an 800 g can
-  for (const { amount: size } of placed.filter(({ amount: a }) => a.fixed)) {
-    unit += `|${size.text.replace(/[\s()]/g, "").toLowerCase()}`;
+  for (const { amount: content } of placed.filter(({ amount: a }) => a.fixed)) {
+    unit += `|${content.text.replace(/[\s()]/g, "").toLowerCase()}`;
   }
   return {
     line,
@@ -164,6 +236,7 @@ function readQuantity(raw: string): Reading | null | "unclear" {
     low: amount.value * factor,
     high: (amount.max ?? amount.value) * factor,
     index,
+    size,
   };
 }
 
@@ -201,6 +274,21 @@ function countForm(word: string): string | null {
 /** The rows that share a unit, as one line. */
 function sumText(readings: Reading[], originals: string[]) {
   if (readings.length === 1) return originals[0].trim();
+  const text = sumWithoutSize(readings);
+  // "2 големи моркова" only when every line asked for big ones
+  const sizes = new Set(readings.map((r) => r.size && foldWord(r.size)));
+  if (sizes.size > 1) return text;
+  return withSize(text, readings[0].size, readings.reduce((sum, r) => sum + r.high, 0) > 1);
+}
+
+/** Puts a size back after the number, in the form the number needs. */
+function withSize(text: string, size: string | undefined, many: boolean) {
+  const word = size && many ? PLURAL_SIZES.get(foldWord(size)) : size;
+  if (!word) return text;
+  return text.replace(/[\d⅛¼⅓½⅔¾]\S*/, (number) => `${number} ${word}`);
+}
+
+function sumWithoutSize(readings: Reading[]) {
   const low = readings.reduce((sum, r) => sum + r.low, 0);
   const high = readings.reduce((sum, r) => sum + r.high, 0);
   const many = high / readings[0].factor > 1;
@@ -211,13 +299,31 @@ function sumText(readings: Reading[], originals: string[]) {
   const base = usable.reduce((best, r) => (r.line.length < best.line.length ? r : best));
   const text = withAmount(base, low, high);
   if (!many || !bare(base) || base.high > 1 || base.index > 0) return text;
-
   // Only "1 домат" to go on: work the form out
+  return counted(text);
+}
+
+/** "2 домат" -> "2 домата", for a name written for one. */
+function counted(text: string) {
   const [, number, name, rest] = text.match(/^(\S+)\s+([\p{L} -]+?)(\s*(?:[,(].*)?)$/u) ?? [];
   if (!name) return text;
   if (!isCyrillic(name)) return /s$/i.test(name) ? text : `${number} ${name}s${rest}`;
   const form = /[ -]/.test(name) ? null : countForm(name);
   return form ? `${number} ${form}${rest}` : `${number} бр. ${name}${rest}`;
+}
+
+/**
+ * An ingredient line for more or fewer people. `amounts` are the recipe's own
+ * for that line, so the numbers match the recipe page.
+ */
+export function scaleLine(line: string, amounts: Amount[], scale: number): string {
+  if (scale === 1) return line;
+  const text = renderLine(line, amounts, { scale, system: "original" });
+  const [before, after] = [readQuantity(line), readQuantity(text)];
+  if (!before || !after || before === "unclear" || after === "unclear") return text;
+  // "1 голям домат" for one is "3 големи домата" for three
+  if (before.amount.unit || before.high > 1 || after.high <= 1) return text;
+  return withSize(after.index === 0 ? counted(after.line) : after.line, after.size, true);
 }
 
 /** Just the amount, for the second and later units: "+ 2 с.л." */
@@ -244,6 +350,13 @@ export type MergedLine<T> = {
   rows: T[];
 };
 
+/** What `mergeLines` puts lines together by. */
+export function lineKey(line: string, reading = readQuantity(line)) {
+  const product = reading === "unclear" ? "" : productKey(line);
+  // Nothing to compare by: only an identical line is the same thing
+  return product || `=${normal(line)}`;
+}
+
 /**
  * Rows that name the same product, summed into one line each, in the order the
  * products first appear. Amounts that don't add up stay side by side.
@@ -253,9 +366,7 @@ export function mergeLines<T extends { ingredient: string }>(rows: T[]): MergedL
   const groups = new Map<string, Group>();
   for (const row of rows) {
     const reading = readQuantity(row.ingredient);
-    const product = reading === "unclear" ? "" : productKey(row.ingredient);
-    // Nothing to compare by: only an identical line is the same thing
-    const key = product || `=${normal(row.ingredient)}`;
+    const key = lineKey(row.ingredient, reading);
     let group = groups.get(key);
     if (!group) groups.set(key, (group = { key, rows: [], units: new Map() }));
     group.rows.push(row);
@@ -334,6 +445,13 @@ export type ListRow = {
 };
 export type PlanRow = { ingredient: string; recipeId: string; planDate: string };
 
+type PlanOptions = {
+  /** Bought for the plan and since taken off the list ("Махни отметнатите") */
+  remembered?: PlanRow[];
+  /** Bought products to buy all the same, by `lineKey` */
+  again?: ReadonlySet<string>;
+};
+
 /**
  * What shopping for `meals` changes on the list. The plan only ever owns the
  * rows it added itself and nobody has ticked:
@@ -341,26 +459,41 @@ export type PlanRow = { ingredient: string; recipeId: string; planDate: string }
  * - `add`: lines not on the list yet
  * - `keep`: its rows that are still right (so their ids survive)
  * - `remove`: its rows for meals no longer planned or chosen
- * - `bought`: lines already ticked for a meal still ahead, not added again
+ * - `bought`: lines already bought for a meal still ahead, not added again
+ * - `spare`: bought for the plan too, but not one of today's lines: the meal
+ *   went away or is for another number of people now
  */
-export function planChanges<R extends ListRow>(meals: PlannedMeal[], rows: R[], today: string) {
-  const owned = rows.filter((row) => row.planDate !== undefined);
-  const lineKey = (recipeId: string | undefined, ingredient: string) => `${recipeId}\n${normal(ingredient)}`;
+export function planChanges<R extends ListRow>(
+  meals: PlannedMeal[],
+  rows: R[],
+  today: string,
+  { remembered = [], again = new Set() }: PlanOptions = {}
+) {
+  const needKey = (recipeId: string | undefined, ingredient: string) => `${recipeId}\n${normal(ingredient)}`;
 
   const open = new Map<string, R[]>();
-  const ticked = new Map<string, R[]>();
-  const file = (map: Map<string, R[]>, key: string, row: R) => map.set(key, [...(map.get(key) ?? []), row]);
-  for (const row of owned) {
-    const key = lineKey(row.recipeId, row.ingredient);
-    if (!row.isChecked) file(open, `${row.planDate}\n${key}`, row);
-    // Bought for a meal that has passed covers nothing new. The date isn't
-    // compared further, so moving a meal to another day buys nothing twice.
-    else if (row.planDate! >= today) file(ticked, key, row);
+  const done = new Map<string, PlanRow[]>();
+  // Bought for a meal that has passed covers nothing new. The date isn't
+  // compared further, so moving a meal to another day buys nothing twice.
+  const fileBought = ({ ingredient, recipeId, planDate }: PlanRow) => {
+    if (planDate < today) return;
+    const key = needKey(recipeId, ingredient);
+    done.set(key, [...(done.get(key) ?? []), { ingredient, recipeId, planDate }]);
+  };
+  for (const row of rows) {
+    if (row.planDate === undefined) continue;
+    if (row.isChecked) {
+      if (row.recipeId) fileBought({ ingredient: row.ingredient, recipeId: row.recipeId, planDate: row.planDate });
+      continue;
+    }
+    const key = `${row.planDate}\n${needKey(row.recipeId, row.ingredient)}`;
+    open.set(key, [...(open.get(key) ?? []), row]);
   }
+  remembered.forEach(fileBought);
 
   const add: PlanRow[] = [];
   const keep: R[] = [];
-  const bought: R[] = [];
+  const bought: PlanRow[] = [];
   const dated = meals
     .map((meal) => ({ ...meal, planDate: nextDate(meal.day, today) }))
     .sort((a, b) => a.planDate.localeCompare(b.planDate));
@@ -368,35 +501,40 @@ export function planChanges<R extends ListRow>(meals: PlannedMeal[], rows: R[], 
     for (const line of ingredients) {
       const ingredient = line.trim();
       if (!ingredient) continue;
-      const key = lineKey(recipeId, ingredient);
-      const done = ticked.get(key)?.shift();
-      if (done) {
-        bought.push(done);
-        continue;
-      }
+      const key = needKey(recipeId, ingredient);
+      // On the list first: it may be there to be bought once more
       const same = open.get(`${planDate}\n${key}`)?.shift();
+      const had = same ? undefined : done.get(key)?.shift();
       if (same) keep.push(same);
+      else if (had && !again.has(lineKey(ingredient))) bought.push(had);
       else add.push({ ingredient, recipeId, planDate });
     }
   }
-  return { add, keep, remove: [...open.values()].flat(), bought };
+  return { add, keep, remove: [...open.values()].flat(), bought, spare: [...done.values()].flat() };
 }
 
 /**
  * The products `meals` need, summed, each with what is already on the list for
- * it from elsewhere (typed, or added from a recipe).
+ * it from elsewhere (typed, or added from a recipe) and what was bought for
+ * the plan before it changed. `had` are the bought ones, to offer again.
  */
-export function previewPlan<R extends ListRow>(meals: PlannedMeal[], rows: R[], today: string) {
-  const changes = planChanges(meals, rows, today);
-  const others = new Map<string, R[]>();
-  for (const row of rows) {
-    if (row.isChecked || row.planDate !== undefined) continue;
-    const key = productKey(row.ingredient);
-    if (key) others.set(key, [...(others.get(key) ?? []), row]);
-  }
+export function previewPlan<R extends ListRow>(
+  meals: PlannedMeal[],
+  rows: R[],
+  today: string,
+  options: PlanOptions = {}
+) {
+  const changes = planChanges(meals, rows, today, options);
+  const others = rows.filter((row) => !row.isChecked && row.planDate === undefined);
+  const byKey = (lines: { ingredient: string }[]) =>
+    new Map(mergeLines(lines).map(({ text, rows }) => [lineKey(rows[0].ingredient), text]));
+  const listed = byKey(others);
+  const spare = byKey(changes.spare);
   const products = mergeLines<{ ingredient: string }>([...changes.keep, ...changes.add]).map(({ text, rows: lines }) => {
-    const listed = others.get(productKey(lines[0].ingredient));
-    return { text, onList: listed ? mergeLines(listed)[0].text : null };
+    const key = lineKey(lines[0].ingredient);
+    return { text, onList: listed.get(key) ?? null, spare: spare.get(key) ?? null };
   });
-  return { ...changes, products };
+  const { bought } = planChanges(meals, rows, today, { ...options, again: undefined });
+  const had = mergeLines(bought).map(({ text, rows: lines }) => ({ key: lineKey(lines[0].ingredient), text }));
+  return { ...changes, products, had };
 }
