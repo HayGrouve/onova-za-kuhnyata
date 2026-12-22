@@ -5,6 +5,7 @@ import { api } from "../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Settings } from "lucide-react";
 import Link from "next/link";
+import { LoadingOrOffline } from "@/components/offline/NoConnection";
 import { useParams } from "next/navigation";
 import { ChefPhoto } from "@/components/profile/ChefPhoto";
 import { RecipeCard } from "@/components/RecipeCard";
@@ -22,11 +23,17 @@ export default function PublicProfilePage() {
 
   if (user === undefined) {
     return (
-      <div className="container mx-auto p-4 flex flex-col items-center gap-4 pt-16">
-        <Skeleton className="w-24 h-24 rounded-full" />
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-4 w-72" />
-      </div>
+      <LoadingOrOffline
+        skeleton={
+          <div className="container mx-auto p-4 flex flex-col items-center gap-4 pt-16">
+            <Skeleton className="w-24 h-24 rounded-full" />
+            <Skeleton className="h-8 w-48" />
+            <Skeleton className="h-4 w-72" />
+          </div>
+        }
+      >
+        Опитай пак, когато имаш интернет.
+      </LoadingOrOffline>
     );
   }
   if (user === null) {
@@ -50,13 +57,13 @@ export default function PublicProfilePage() {
       <div className="mb-6 flex justify-between items-center">
         <Button asChild variant="ghost" className="pl-0">
           <Link href="/">
-            <ArrowLeft className="w-4 h-4 mr-2" /> Към рецептите
+            <ArrowLeft /> Към рецептите
           </Link>
         </Button>
         {isOwnProfile && (
           <Button asChild variant="outline">
             <Link href="/profile/edit">
-              <Settings className="w-4 h-4 mr-2" /> Настройки
+              <Settings /> Настройки
             </Link>
           </Button>
         )}

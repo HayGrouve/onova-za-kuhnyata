@@ -68,7 +68,7 @@ function phone() {
       send,
       alone,
       isRefusal: (error) => String(error).includes("ArgumentValidationError"),
-      onRefused: (change, reason) => refused.push(`${change.id}: ${reason}`),
+      onRefused: (changes, reason) => refused.push(`${changes.map(({ id }) => id).join(" ")}: ${reason}`),
       onDropped: (change) => dropped.push(change.id),
     });
     return { store, stop };
@@ -201,6 +201,17 @@ test("a tick that gets through doesn't cost the adds that a broken deploy fails"
   server.brokenKind = null;
   await settle(RETRY_MS[2]);
   expect(server.saved.slice(2)).toEqual(["add-a", "add-b", "add-c"]);
+});
+
+test("everything a full list refuses is told together, over several batches", async () => {
+  const { server, store, openTab, refused } = phone();
+  const ids = Array.from({ length: SEND_AT_ONCE + 5 }, (_, i) => `${i}`);
+  store.add("ana", ids.map(add));
+  ids.slice(-20).forEach((id) => server.refuses.add(`add-${id}`));
+  openTab();
+  await settle(60_000);
+  expect(refused).toHaveLength(1);
+  expect(refused[0].match(/add-/g)).toHaveLength(20);
 });
 
 test("an add the server refused is no proof that it can save one", async () => {

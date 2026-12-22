@@ -107,7 +107,7 @@ function PickSlot({
         description: what,
         action: {
           label: "Отмени",
-          onClick: once(() => 
+          onClick: once(() =>
             removeMeal({ id }).catch((error) =>
               toast.error("Не успях да го махна от плана", { description: errorText(error) })
             )

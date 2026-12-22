@@ -23,6 +23,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { DRAG_ROLE, dragAccessibility } from "@/lib/drag-copy";
 import { cn } from "@/lib/utils";
 import { pasteIntoRow, splitLines } from "@/lib/recipe-lines";
 
@@ -82,6 +83,12 @@ export function ListEditor({
     onRowsChange(arrayMove(rows, at(active.id), at(over.id)));
   };
 
+  const position = (id: unknown) => rows.findIndex((r) => r.id === id) + 1;
+  const accessibility = dragAccessibility(
+    ({ id }) => rows.find((r) => r.id === id)?.value.trim() || `${copy.item.toLowerCase()} ${position(id)}`,
+    ({ id }) => `място ${position(id)} от ${rows.length}`
+  );
+
   const insertAfter = (index: number) => {
     const added = newRow();
     onRowsChange([...rows.slice(0, index + 1), added, ...rows.slice(index + 1)]);
@@ -119,7 +126,13 @@ export function ListEditor({
 
   return (
     <div className="space-y-2">
-      <DndContext id={dndId} sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+      <DndContext
+        id={dndId}
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragEnd={onDragEnd}
+        accessibility={accessibility}
+      >
         <SortableContext items={rows} strategy={verticalListSortingStrategy}>
           {rows.map((row, index) => {
             const error = rowErrors[index];
@@ -193,7 +206,10 @@ function SortableRow({
   handleLabel: string;
   children: React.ReactNode;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id,
+    attributes: { roleDescription: DRAG_ROLE },
+  });
   return (
     <div
       ref={setNodeRef}

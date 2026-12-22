@@ -3,7 +3,6 @@
 // The timers on screen: a row under cook mode's header, and one line above
 // the tab bar everywhere else.
 import { useEffect } from "react";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import { BellRing, Pause, Play, Plus, Timer as TimerIcon, X } from "lucide-react";
@@ -11,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { formatDuration } from "@/lib/recipe-text";
 import { cn } from "@/lib/utils";
 import { mostUrgent, remainingSeconds, timerHref, type CookTimer } from "@/lib/cook-timers";
+import { CookLink } from "./CookLink";
 import { cookTimers, useCookTimers } from "./timer-store";
 
 // --- Tray -------------------------------------------------------------------
@@ -19,31 +19,38 @@ function TimerCard({ timer, now, recipeId }: { timer: CookTimer; now: number; re
   const left = remainingSeconds(timer, now);
   const done = timer.status === "done";
   const paused = timer.status === "paused";
+  const words = (
+    <>
+      <span className={cn("block truncate text-xs", !done && "text-muted-foreground")}>
+        {timer.recipeId !== recipeId && `${timer.recipeTitle}: `}
+        {timer.label}
+      </span>
+      <span className={cn("block text-lg font-semibold leading-tight", !done && "font-mono tabular-nums", paused && "opacity-60")}>
+        {done ? "Готово!" : formatDuration(left)}
+      </span>
+    </>
+  );
   return (
     <div
       role="status"
       aria-live={done ? "assertive" : "off"}
       className={cn(
-        "flex w-full items-center rounded-lg border bg-card py-1 pl-3 pr-1 shadow-sm sm:w-84",
+        "flex w-full min-w-0 items-center rounded-lg border bg-card py-1 pl-3 pr-1 shadow-sm sm:w-84",
         // Only the bell moves: fading the card would take the words with it
         done && "border-primary bg-primary text-primary-foreground ring-3 ring-primary/30"
       )}
     >
       {done ? <BellRing className="h-4 w-4 shrink-0 motion-safe:animate-bounce" /> : <TimerIcon className="h-4 w-4 shrink-0 text-muted-foreground" />}
-      <div className="ml-2 min-w-0 flex-1">
-        <p className={cn("truncate text-xs", !done && "text-muted-foreground")}>
-          {timer.recipeId === recipeId ? (
-            timer.label
-          ) : (
-            <Link href={timerHref(timer)} className="underline-offset-2 hover:underline">
-              {timer.recipeTitle}: {timer.label}
-            </Link>
-          )}
-        </p>
-        <p className={cn("text-lg font-semibold leading-tight", !done && "font-mono tabular-nums", paused && "opacity-60")}>
-          {done ? "Готово!" : formatDuration(left)}
-        </p>
-      </div>
+      {timer.recipeId === recipeId ? (
+        <div className="ml-2 min-w-0 flex-1">{words}</div>
+      ) : (
+        <CookLink
+          href={timerHref(timer)}
+          className="ml-2 flex min-w-0 flex-1 flex-col justify-center underline-offset-2 hover:underline touch:min-h-11"
+        >
+          {words}
+        </CookLink>
+      )}
       {!done &&
         (paused ? (
           <Button variant="ghost" size="icon" className="size-11" onClick={() => cookTimers.resume(timer.id)} aria-label={`Продължи ${timer.label}`}>
@@ -123,7 +130,7 @@ export function CookTimerBar() {
         done && "border-primary bg-primary text-primary-foreground"
       )}
     >
-      <Link
+      <CookLink
         href={timerHref(timer)}
         className="flex h-full min-w-0 flex-1 items-center gap-3 px-4 outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
       >
@@ -143,7 +150,7 @@ export function CookTimerBar() {
           {time}
           {timer.status === "paused" && <span className="sr-only">, на пауза</span>}
         </span>
-      </Link>
+      </CookLink>
       {done && (
         <Button
           variant="ghost"

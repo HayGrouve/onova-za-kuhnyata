@@ -13,6 +13,8 @@ import { api } from "../convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import { useUser } from "@clerk/nextjs";
 import { useOnlineMutation } from "@/hooks/use-online";
+import { CookLink } from "@/components/cook/CookLink";
+import { LoadingOrOffline } from "@/components/offline/NoConnection";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { cn, pluralize } from "@/lib/utils";
@@ -33,6 +35,7 @@ import { RecipeCard, RecipePhoto } from "@/components/RecipeCard";
 import { RecipeCardSkeleton } from "@/components/RecipeCardSkeleton";
 import {
   ArrowRight,
+  Heart,
   Loader2,
   Play,
   Plus,
@@ -183,9 +186,13 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
   const content = products ? (
     <PantryResults terms={products} />
   ) : status === "LoadingFirstPage" ? (
-    browsing ? <ResultsSkeleton /> : initial.length > 0 ? <Discover recipes={initial} onOpenShelf={openShelf} /> : <DiscoverSkeleton />
+    !browsing && initial.length > 0 ? (
+      <Discover recipes={initial} onOpenShelf={openShelf} />
+    ) : (
+      <Searching skeleton={browsing ? <ResultsSkeleton /> : <DiscoverSkeleton />} />
+    )
   ) : nothingYet && status === "LoadingMore" ? (
-    <ResultsSkeleton />
+    <Searching />
   ) : nothingYet && status === "CanLoadMore" ? (
     <p className="mt-10 text-center text-muted-foreground" role="status">
       В най-новите рецепти няма такава. Да търся ли и в по-старите?
@@ -194,7 +201,11 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
     query && activeFilterCount === 0 ? (
       <PantryResults terms={[query]} insteadOf={query} onClear={clear} />
     ) : (
-      <EmptyState filtered={browsing} noneOfMine={mine && activeFilterCount === 1 && !query} onClear={clear} />
+      <EmptyState
+        filtered={browsing}
+        none={activeFilterCount !== 1 || query ? undefined : mine ? "mine" : favorites ? "favorites" : undefined}
+        onClear={clear}
+      />
     )
   ) : browsing ? (
     <section className="mt-8">
@@ -224,7 +235,7 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
         </h1>
         <div className="mt-6 flex gap-2">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-5 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" />
+            <Search className="pointer-events-none absolute left-5 top-1/2 size-5 -translate-y-1/2 text-muted-foreground max-[379px]:left-4" />
             <input
               type="search"
               name="q"
@@ -234,7 +245,7 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
               placeholder="Рецепта или продукти…"
               aria-label="Търси рецепти или изброй продуктите, които имаш"
               aria-describedby="home-search-help"
-              className="h-14 w-full rounded-full border bg-card pl-13 pr-12 text-base shadow-sm outline-none transition-shadow placeholder:text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 [&::-webkit-search-cancel-button]:appearance-none"
+              className="h-14 w-full rounded-full border bg-card pl-13 pr-12 placeholder-shown:pr-4 max-[379px]:pl-11 text-base shadow-sm outline-none transition-shadow placeholder:text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40 [&::-webkit-search-cancel-button]:appearance-none"
             />
             {search && (
               <button
@@ -250,7 +261,7 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
             variant="outline"
             className="relative h-14 gap-2 px-5 max-sm:w-14 max-sm:px-0"
             onClick={() => setFiltersOpen(true)}
-            aria-label={activeFilterCount ? `Филтри, ${activeFilterCount} включени` : "Филтри"}
+            aria-label={activeFilterCount ? `Филтри, ${activeFilterCount} ${activeFilterCount === 1 ? "включен" : "включени"}` : "Филтри"}
           >
             <SlidersHorizontal className="size-5" />
             <span className="hidden sm:inline">Филтри</span>
@@ -441,10 +452,10 @@ function Feature({ recipes }: { recipes: Recipe[] }) {
         <div className="mt-2 flex flex-wrap gap-2">
           <Authenticated>
             <Button asChild size="lg">
-              <Link href={cookHref}>
+              <CookLink href={cookHref}>
                 <Play />
                 Започни да готвиш
-              </Link>
+              </CookLink>
             </Button>
           </Authenticated>
           <Authenticated>
@@ -536,7 +547,7 @@ function PantryResults({
     isAuthenticated ? { ingredients: terms, split: insteadOf !== undefined } : "skip"
   );
 
-  if (isLoading) return <ResultsSkeleton />;
+  if (isLoading) return <Searching />;
   if (!isAuthenticated) {
     return (
       <p className="mt-10 text-muted-foreground" role="status">
@@ -551,7 +562,7 @@ function PantryResults({
       </p>
     );
   }
-  if (results === undefined) return <ResultsSkeleton />;
+  if (results === undefined) return <Searching />;
   if (results.length === 0 && insteadOf !== undefined) return <EmptyState filtered onClear={onClear ?? (() => {})} />;
 
   return (
@@ -592,12 +603,12 @@ function PantryResults({
 
 function EmptyState({
   filtered,
-  noneOfMine = false,
+  none,
   onClear,
 }: {
   filtered: boolean;
-  /** Only "Моите рецепти" is on, so the person hasn't written any yet */
-  noneOfMine?: boolean;
+  /** The only filter that is on, when it means there aren't any yet */
+  none?: "mine" | "favorites";
   onClear: () => void;
 }) {
   return (
@@ -606,7 +617,16 @@ function EmptyState({
       role="status"
       className="mt-12 flex flex-col items-center gap-4 rounded-2xl border border-dashed px-6 py-16 text-center"
     >
-      {filtered && !noneOfMine ? (
+      {none === "favorites" ? (
+        <>
+          <Heart className="size-10 text-muted-foreground" strokeWidth={1.5} />
+          <p className="font-display text-xl font-semibold">Още нямаш любими</p>
+          <p className="max-w-sm text-muted-foreground">Докосни сърцето на рецепта и ще я намираш тук.</p>
+          <Button variant="outline" onClick={onClear}>
+            Покажи всички рецепти
+          </Button>
+        </>
+      ) : filtered && !none ? (
         <>
           <SearchX className="size-10 text-muted-foreground" strokeWidth={1.5} />
           <p className="font-display text-xl font-semibold">Нищо не отговаря</p>
@@ -622,7 +642,7 @@ function EmptyState({
           <UtensilsCrossed className="size-10 text-muted-foreground" strokeWidth={1.5} />
           <Authenticated>
             <p className="font-display text-xl font-semibold">
-              {noneOfMine ? "Още нямаш свои рецепти" : "Готварската ти книга е празна"}
+              {none ? "Още нямаш свои рецепти" : "Готварската ти книга е празна"}
             </p>
             <p className="max-w-sm text-muted-foreground">Напиши първата или я добави от линк или снимка.</p>
             <div className="flex flex-wrap justify-center gap-2">
@@ -657,6 +677,15 @@ function DiscoverSkeleton() {
         ))}
       </div>
     </div>
+  );
+}
+
+/** While recipes are looked for, or why they can't be. */
+function Searching({ skeleton = <ResultsSkeleton /> }: { skeleton?: React.ReactNode }) {
+  return (
+    <LoadingOrOffline skeleton={skeleton}>
+      Рецептите се търсят с интернет. <Link href="/shopping-list">Списъкът за пазаруване</Link> работи и без.
+    </LoadingOrOffline>
   );
 }
 

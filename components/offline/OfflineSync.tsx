@@ -14,6 +14,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { sessionMark, type Change } from "@/lib/offline-list";
 import { startSending } from "@/lib/offline-sender";
+import { pluralize } from "@/lib/utils";
 import { offlineStore, useOfflineState, useSavedListUse } from "@/hooks/use-shopping-list";
 
 type Sent = FunctionArgs<typeof api.shoppingList.sync>["changes"][number];
@@ -49,6 +50,14 @@ function wanted(change: Change) {
   return change.isChecked
     ? { what: `отметна ${name}`, retry: "Отметни го пак." }
     : { what: `махна отметката на ${name}`, retry: "Махни я пак." };
+}
+
+/** The same for several, e.g. a whole recipe that a full list has no room for. */
+function wantedAll(changes: Change[]) {
+  if (changes.length === 1) return wanted(changes[0]).what;
+  return changes.every(({ kind }) => kind === "add")
+    ? `добавя ${pluralize(changes.length, "продукт", "продукта")}`
+    : `запазя ${changes.length} промени в списъка`;
 }
 
 /**
@@ -107,9 +116,7 @@ export function OfflineSync() {
       // Convex's own check of the arguments has no type; production may hide its
       // name, and then the change waits until another one goes through
       isRefusal: (error) => error instanceof ConvexError || String(error).includes("ArgumentValidationError"),
-      onRefused: (change, reason) => 
-        // A whole recipe can be refused for one reason; say it once
-        toast.error(`Не успях да ${wanted(change).what}`, { id: `refused:${reason}`, description: reason }),
+      onRefused: (changes, reason) => toast.error(`Не успях да ${wantedAll(changes)}`, { description: reason }),
       onDropped: (change) => {
         const { what, retry } = wanted(change);
         toast.error(`Не успях да ${what}`, { description: `Опитах няколко пъти. ${retry}`, duration: 15_000 });

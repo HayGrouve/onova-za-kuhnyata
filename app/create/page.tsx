@@ -6,6 +6,7 @@ import { api } from "../../convex/_generated/api";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLeaveGuard } from "@/hooks/use-leave-guard";
 import { logFailure, useOnlineMutation } from "@/hooks/use-online";
+import { LoadingOrOffline } from "@/components/offline/NoConnection";
 import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -457,10 +458,12 @@ function CreateRecipeContent() {
   const generateUploadUrl = useOnlineMutation(api.recipes.generateUploadUrl, "repeat");
   const createRecipe = useOnlineMutation(api.recipes.create, "wait");
   const updateRecipe = useOnlineMutation(api.recipes.update, "wait");
-  const existingRecipe = useQuery(
-    api.recipes.get,
-    editId ? { id: editId } : "skip"
-  );
+  const liveRecipe = useQuery(api.recipes.get, editId ? { id: editId } : "skip");
+  // Once it's in the form it stays there: a sign-in that ends meanwhile makes the
+  // live one look missing, and what was typed must not go with it
+  const [ownRecipe, setOwnRecipe] = useState<typeof liveRecipe>(undefined);
+  if (liveRecipe?.isOwner && liveRecipe !== ownRecipe) setOwnRecipe(liveRecipe);
+  const existingRecipe = ownRecipe && ownRecipe._id === editId ? ownRecipe : liveRecipe;
 
   // State
   const [image, setImage] = useState<{ file: File; previewUrl: string } | null>(null);
@@ -685,12 +688,18 @@ function CreateRecipeContent() {
 
   if (editId && existingRecipe === undefined) {
     return (
-      <div className="container mx-auto p-4 max-w-3xl space-y-6">
-        <Skeleton className="h-9 w-48" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="aspect-video w-full max-w-sm" />
-      </div>
+      <LoadingOrOffline
+        skeleton={
+          <div className="container mx-auto p-4 max-w-3xl space-y-6">
+            <Skeleton className="h-9 w-48" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-24 w-full" />
+            <Skeleton className="aspect-video w-full max-w-sm" />
+          </div>
+        }
+      >
+        Опитай пак, когато имаш интернет.
+      </LoadingOrOffline>
     );
   }
 
@@ -853,9 +862,9 @@ function CreateRecipeContent() {
                 </Button>
                 <Button type="submit" disabled={isSubmitting || preparingImage} className="min-w-32">
                   {isSubmitting ? (
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    <Loader2 className="animate-spin" />
                   ) : (
-                    <CheckCircle2 className="w-4 h-4 mr-2" />
+                    <CheckCircle2 />
                   )}
                   {isSubmitting
                     ? "Запазвам…"

@@ -307,7 +307,7 @@ export default function ShoppingListPage() {
                   onClick={() => handleSetGroupBy(value)}
                   aria-pressed={groupBy === value}
                   className={cn(
-                    "h-7",
+                    "h-7 max-[379px]:px-2.5",
                     groupBy === value &&
                       "bg-background shadow-sm hover:bg-background"
                   )}
@@ -330,11 +330,16 @@ export default function ShoppingListPage() {
                 ) : (
                   <Sparkles />
                 )}
-                {isOrganizing
-                  ? "Подреждам…"
-                  : cooldown > 0
-                  ? `Изчакай ${cooldown} с`
-                  : "Подреди"}
+                {/* The row has room for one word on the narrowest phones */}
+                {isOrganizing ? (
+                  <span className="max-[379px]:sr-only">Подреждам…</span>
+                ) : cooldown > 0 ? (
+                  <span>
+                    <span className="max-[379px]:sr-only">Изчакай</span> {cooldown} с
+                  </span>
+                ) : (
+                  "Подреди"
+                )}
               </Button>
             )}
           </div>

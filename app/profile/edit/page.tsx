@@ -17,6 +17,7 @@ import { PRIVACY_URL } from "@/lib/legal";
 import { errorText } from "@/lib/error-text";
 import { logFailure, useOnline, useOnlineMutation } from "@/hooks/use-online";
 import { offlineStore } from "@/hooks/use-shopping-list";
+import { LoadingOrOffline } from "@/components/offline/NoConnection";
 import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { ProfileForm } from "@/components/profile/ProfileForm";
 
@@ -105,10 +106,16 @@ export default function SettingsPage() {
   }
   if (user === undefined) {
     return (
-      <div className="container mx-auto p-4 max-w-2xl space-y-4">
-        <Skeleton className="h-9 w-20" />
-        <Skeleton className="h-[420px] w-full rounded-xl" />
-      </div>
+      <LoadingOrOffline
+        skeleton={
+          <div className="container mx-auto p-4 max-w-2xl space-y-4">
+            <Skeleton className="h-9 w-20" />
+            <Skeleton className="h-[420px] w-full rounded-xl" />
+          </div>
+        }
+      >
+        Опитай пак, когато имаш интернет.
+      </LoadingOrOffline>
     );
   }
   if (user === null) {
@@ -128,7 +135,7 @@ export default function SettingsPage() {
     <div className="container mx-auto p-4 max-w-2xl">
       <div className="mb-6">
         <Button variant="ghost" className="pl-0" onClick={() => router.back()}>
-          <ArrowLeft className="w-4 h-4 mr-2" /> Назад
+          <ArrowLeft /> Назад
         </Button>
       </div>
 

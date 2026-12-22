@@ -57,7 +57,7 @@ export function InstallDialog({
           ) : (
             <div className="flex flex-col items-center py-2">
               <Button size="lg" onClick={onInstall} className="w-full max-w-sm">
-                <Download className="mr-2 h-4 w-4" />
+                <Download />
                 Инсталирай
               </Button>
             </div>

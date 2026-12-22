@@ -30,8 +30,8 @@ type Options = {
   alone: (work: () => Promise<void>) => Promise<void>;
   /** Whether the server failed because of what is in the change. */
   isRefusal: (error: unknown) => boolean;
-  /** The server understood the change and said no, e.g. the list is full. */
-  onRefused: (change: Change, reason: string) => void;
+  /** The server understood these and said no for one reason, e.g. the list is full. Told once, when all is sent. */
+  onRefused: (changes: Change[], reason: string) => void;
   /** Given up on. */
   onDropped: (change: Change) => void;
 };
@@ -88,6 +88,14 @@ export function startSending({ store, userId, send, alone, isRefusal, onRefused,
     }
   };
 
+  /** Changes refused in this round, by reason: a full list can refuse several batches */
+  const refusedFor = new Map<string, Change[]>();
+  const tellRefused = () => {
+    const all = [...refusedFor];
+    refusedFor.clear();
+    for (const [reason, changes] of all) onRefused(changes, reason);
+  };
+
   const sendAll = async () => {
     for (let batch = nextBatch(); !isStopped && batch.length > 0; batch = nextBatch()) {
       let refused: Refused;
@@ -119,7 +127,9 @@ export function startSending({ store, userId, send, alone, isRefusal, onRefused,
         if (!notSaved.has(index)) saved[kind]++;
       });
       forget(batch);
-      for (const { index, reason } of refused) if (batch[index]) onRefused(batch[index], reason);
+      for (const { index, reason } of refused) {
+        if (batch[index]) refusedFor.set(reason, [...(refusedFor.get(reason) ?? []), batch[index]]);
+      }
     }
   };
 
@@ -139,6 +149,7 @@ export function startSending({ store, userId, send, alone, isRefusal, onRefused,
       wait = waitAfter(failures);
       console.warn("Shopping list changes not sent yet:", error);
     }
+    tellRefused();
     isSending = false;
     if (!isStopped && queue().length > 0) timer = setTimeout(() => void start(), wait);
   };

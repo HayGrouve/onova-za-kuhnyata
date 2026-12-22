@@ -189,15 +189,13 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
 
       onSaved();
       offerInstallLater();
-      const href = `/recipe/${recipeId}`;
       toast.success("Рецептата е запазена", {
         description:
           image.kind !== "none" && !imageSaved
             ? "Снимката не се копира от сайта. Можеш да добавиш снимка, като редактираш рецептата."
             : undefined,
-        action: { label: "Виж", onClick: () => router.push(href) },
       });
-      router.push(href);
+      router.push(`/recipe/${recipeId}`);
     } catch (error) {
       toast.error("Не успях да запазя рецептата", { description: errorMessage(error) });
       setSaving(false);

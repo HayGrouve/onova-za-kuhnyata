@@ -50,6 +50,9 @@ import { formatIngredients } from "@/lib/quantities";
 import { peopleFor, peopleLabel, readScale, recipeHref, writeScale } from "@/lib/portions";
 import { cleanSourceUrl, sourceHost } from "@/lib/source-url";
 import { errorText } from "@/lib/error-text";
+import { CookLink } from "@/components/cook/CookLink";
+import { LoadingOrOffline } from "@/components/offline/NoConnection";
+import { createRepeatGuard } from "@/lib/repeats";
 import { useUnitSystem } from "@/hooks/use-unit-system";
 import { cn, pluralize } from "@/lib/utils";
 import { difficultyLabel, formatMinutes, tagLabel } from "@/lib/labels";
@@ -76,6 +79,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
   const deleteRecipe = useOnlineMutation(api.recipes.remove);
   const toggleFavorite = useOnlineMutation(api.recipes.toggleFavorite);
   const shoppingList = useListChanges();
+  const [isNewTap] = useState(() => createRepeatGuard());
   const isOffline = useIsOffline();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -105,12 +109,18 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
   // While it's being deleted the live query is already empty
   if (recipe === undefined || (recipe === null && deleting)) {
     return (
-      <div className="container mx-auto max-w-5xl px-4 pt-6 md:pt-10">
-        <Skeleton className="h-5 w-16" />
-        <Skeleton className="mt-6 h-14 w-3/4" />
-        <Skeleton className="mt-5 h-5 w-2/3" />
-        <Skeleton className="mt-10 aspect-[21/9] w-full rounded-2xl" />
-      </div>
+      <LoadingOrOffline
+        skeleton={
+          <div className="container mx-auto max-w-5xl px-4 pt-6 md:pt-10">
+            <Skeleton className="h-5 w-16" />
+            <Skeleton className="mt-6 h-14 w-3/4" />
+            <Skeleton className="mt-5 h-5 w-2/3" />
+            <Skeleton className="mt-10 aspect-[21/9] w-full rounded-2xl" />
+          </div>
+        }
+      >
+        Рецептата се отваря само с интернет. <Link href="/shopping-list">Списъкът за пазаруване</Link> работи и без.
+      </LoadingOrOffline>
     );
   }
 
@@ -153,6 +163,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
 
   // Stored on the device first, so it works without a connection too
   const handleAddToCart = () => {
+    if (!isNewTap()) return;
     const added = shoppingList.add(
       ingredients.map((ingredient) => ({ ingredient, recipeId: recipe._id, recipeTitle: recipe.title }))
     );
@@ -248,10 +259,10 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
         <div className="mt-8 flex flex-wrap items-center gap-x-1.5 gap-y-2 sm:gap-2 print:hidden">
           <Button asChild size="lg" className="h-12 text-base max-sm:w-full sm:h-11">
             {/* Signing in on the way brings you back to the same amount */}
-            <Link href={signedOut ? `/sign-in?redirect_url=${encodeURIComponent(cookHref)}` : cookHref}>
+            <CookLink href={signedOut ? `/sign-in?redirect_url=${encodeURIComponent(cookHref)}` : cookHref}>
               <Play />
               {signedOut ? "Влез, за да готвиш" : "Започни да готвиш"}
-            </Link>
+            </CookLink>
           </Button>
           <Authenticated>
             <Button

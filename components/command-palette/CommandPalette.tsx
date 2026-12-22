@@ -46,7 +46,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useOnlineMutation } from "@/hooks/use-online";
+import { sayOffline, useIsOffline, useOnlineMutation } from "@/hooks/use-online";
 import { useListChanges } from "@/hooks/use-shopping-list";
 import { errorText } from "@/lib/error-text";
 import { cn, pluralize } from "@/lib/utils";
@@ -152,6 +152,7 @@ export function CommandPalette() {
   const removeMeal = useOnlineMutation(api.mealPlans.remove);
   const toggleFavorite = useOnlineMutation(api.recipes.toggleFavorite);
   const shoppingList = useListChanges();
+  const isOffline = useIsOffline();
 
   const fail = (err: unknown) => {
     // Messages with words of their own ("Your week is full", no connection) are worth showing
@@ -168,7 +169,9 @@ export function CommandPalette() {
       .then(fn)
       .catch(fail);
   };
-  const go = (href: string) => run(() => router.push(href));
+  // Cook mode needs the server to open, see CookLink
+  const go = (href: string) =>
+    run(() => (isOffline && href.includes("/cook") ? sayOffline() : router.push(href)));
 
   const push = (kind: Page["kind"], recipe: RecipeRef) => {
     setPages((p) => [...p, { kind, recipe, prevSearch: search }]);

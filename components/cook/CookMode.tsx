@@ -58,6 +58,7 @@ import {
 } from "@/lib/recipe-text";
 import { difficultyLabel, formatMinutes } from "@/lib/labels";
 import { cn, pluralize } from "@/lib/utils";
+import { LoadingOrOffline } from "@/components/offline/NoConnection";
 import { formatIngredients } from "@/lib/quantities";
 import { readScale, recipeHref, scaleLabel, validScale, writeScale } from "@/lib/portions";
 import { remainingSeconds, type CookTimer } from "@/lib/cook-timers";
@@ -680,7 +681,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
       <TimerTray
         recipeId={recipe._id}
         // Two fit on a phone; the third shows its top edge, so it's found
-        className="grid max-h-38 shrink-0 gap-2 overflow-y-auto border-b bg-muted/30 px-3 py-2 sm:flex sm:flex-wrap"
+        className="grid max-h-38 shrink-0 grid-cols-1 gap-2 overflow-y-auto border-b bg-muted/30 px-3 py-2 sm:flex sm:flex-wrap"
       />
 
       <div className="flex min-h-0 flex-1">
@@ -915,10 +916,17 @@ export function CookMode({ id }: { id: string }) {
   // Until sign-in finishes, your own private recipe looks missing
   if (recipe === undefined || (recipe === null && signingIn)) {
     return (
-      <div className="flex h-dvh items-center justify-center" aria-busy="true">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        <span className="sr-only">Зареждам рецептата…</span>
-      </div>
+      <LoadingOrOffline
+        className="pt-[20dvh]"
+        skeleton={
+          <div className="flex h-dvh items-center justify-center" aria-busy="true">
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+            <span className="sr-only">Зареждам рецептата…</span>
+          </div>
+        }
+      >
+        Рецептата се отваря само с интернет. <Link href="/shopping-list">Списъкът за пазаруване</Link> работи и без.
+      </LoadingOrOffline>
     );
   }
 

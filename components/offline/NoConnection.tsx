@@ -1,4 +1,7 @@
+"use client";
+
 import { CloudOff } from "lucide-react";
+import { useIsOffline } from "@/hooks/use-online";
 import { cn } from "@/lib/utils";
 
 /** In place of something that can't load without a connection. */
@@ -12,4 +15,12 @@ export function NoConnection({ children, className }: { children: React.ReactNod
       </p>
     </div>
   );
+}
+
+/** `skeleton` while something loads, and `NoConnection` when there's nothing to load it with. */
+export function LoadingOrOffline({
+  skeleton,
+  ...props
+}: { skeleton: React.ReactNode } & React.ComponentProps<typeof NoConnection>) {
+  return useIsOffline() ? <NoConnection {...props} /> : skeleton;
 }

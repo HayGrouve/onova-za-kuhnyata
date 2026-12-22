@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { RecipeDraft } from "@/convex/importRecipe";
+import { parsePublicUrl } from "@/convex/publicUrl";
 import { compressImage } from "@/lib/image-utils";
 import { uploadImage } from "@/lib/upload-image";
 import { SourceStep, type SourceError } from "./SourceStep";
@@ -105,6 +106,13 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
   const runImport = async (kind: SourceKind) => {
     const id = ++runId.current;
     const stale = () => runId.current !== id;
+    if (kind === "link") {
+      try {
+        parsePublicUrl(url);
+      } catch (err) {
+        return setError({ kind, message: errorMessage(err) });
+      }
+    }
     setError(null);
     setPhase({ name: "working", kind, stage: kind === "photo" ? "uploading" : "reading" });
 

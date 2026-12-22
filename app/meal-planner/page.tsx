@@ -57,6 +57,7 @@ import {
 } from "@dnd-kit/core";
 import { logFailure, sayOffline, useIsOffline, useOnlineAction, useOnlineMutation } from "@/hooks/use-online";
 import { NoConnection } from "@/components/offline/NoConnection";
+import { DRAG_ROLE, dragAccessibility } from "@/lib/drag-copy";
 import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { errorText } from "@/lib/error-text";
 import { cn } from "@/lib/utils";
@@ -104,6 +105,7 @@ function DraggableMeal({
     useDraggable({
       id: meal._id,
       data: { meal },
+      attributes: { roleDescription: DRAG_ROLE },
     });
   // Undefined when the recipe was made private by its author
   const unavailable = meal.recipeTitle === undefined;
@@ -299,6 +301,17 @@ const collisionDetection: CollisionDetection = (args) => {
   const hits = pointerWithin(args);
   return hits.length > 0 ? hits : rectIntersection(args);
 };
+
+const DRAG_ACCESSIBILITY = dragAccessibility(
+  ({ data }) => (data.current?.meal as PlannedMeal | undefined)?.recipeTitle ?? "недостъпна рецепта",
+  // "Friday:dinner" for a place in the plan, "tab:Friday" for a day on phones
+  ({ id }) => {
+    const [first, second] = String(id).split(":");
+    return first === "tab"
+      ? dayLabel(second).toLowerCase()
+      : `${dayLabel(first).toLowerCase()}, ${mealTypeLabel(second).toLowerCase()}`;
+  }
+);
 
 export default function MealPlannerPage() {
   const mealPlans = useQuery(api.mealPlans.getWeek, {});
@@ -556,7 +569,12 @@ export default function MealPlannerPage() {
           ))}
         </div>
       ) : (
-        <DndContext sensors={sensors} collisionDetection={collisionDetection} onDragEnd={handleDragEnd}>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={collisionDetection}
+          onDragEnd={handleDragEnd}
+          accessibility={DRAG_ACCESSIBILITY}
+        >
           {isDesktop ? (
             <div className="rounded-lg border">
               <table className="w-full table-fixed border-collapse">
@@ -610,7 +628,7 @@ export default function MealPlannerPage() {
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="flex gap-1 rounded-lg bg-muted/50 p-1">
+              <div className="flex gap-1 rounded-lg bg-muted/50 p-1 max-[379px]:gap-0">
                 {WEEK_DAYS.map((day) => (
                   <DayTab
                     key={day}
