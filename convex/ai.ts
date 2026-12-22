@@ -14,7 +14,7 @@ import { AI_QUOTA, chargeDailyAiCall, rateLimitMessage, takeQuota } from "./rate
 import { readableRecipes, takeWithinBudget } from "./feed";
 import { assertRoomFor, cleanItem, MAX_LIST_ITEMS } from "./shoppingList";
 import { aisleOf, categoryKeywords } from "./categories";
-import { productKey } from "../lib/shopping-lines";
+import { productKey, WEEK_DAYS } from "../lib/shopping-lines";
 import { MAX_PLANNED_MEALS, validSlot } from "./mealPlans";
 import { ingredientAmountsValidator } from "./schema";
 import { sanitizeAmounts } from "../lib/quantities";
@@ -86,19 +86,10 @@ export const getMealPlannerData = internalQuery({
       .withIndex("by_user_date", (q) => q.eq("userId", args.userId))
       .collect();
 
-    const days = [
-      "Monday",
-      "Tuesday",
-      "Wednesday",
-      "Thursday",
-      "Friday",
-      "Saturday",
-      "Sunday",
-    ];
     const mealTypes = ["breakfast", "lunch", "dinner"];
     const emptySlots = [];
 
-    for (const day of days) {
+    for (const day of WEEK_DAYS) {
       for (const type of mealTypes) {
         const hasPlan = existingPlans.some(
           (p) => p.date === day && p.mealType === type

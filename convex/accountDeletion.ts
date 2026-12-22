@@ -8,6 +8,7 @@ import type { Id } from "./_generated/dataModel";
 import { canReadRecipe } from "./access";
 import { requireUserId } from "./lib/auth";
 import { deleteImageIfUnused } from "./recipes";
+import { avatarOf } from "./users";
 
 // Small batches: a maximum-size recipe is ~250 KB
 const RECIPE_BATCH = 10;
@@ -118,17 +119,20 @@ export const recordUserDeleted = internalMutation({
 });
 
 /**
- * "Изтегли данните си": your recipes (with photo links), favourites,
- * shopping list and meal plans, for the client to save as JSON.
+ * "Изтегли данните си": your page, recipes (with photo links), favourites,
+ * shopping list with what was taken off it, and meal plans, for the client to
+ * save as JSON.
  */
 export const exportMyData = query({
   args: {},
   handler: async (ctx) => {
     const userId = await requireUserId(ctx);
-    const [recipes, favorites, shoppingList, mealPlans] = await Promise.all([
+    const [user, recipes, favorites, shoppingList, removedItems, mealPlans] = await Promise.all([
+      ctx.db.query("users").withIndex("by_userId", (q) => q.eq("userId", userId)).first(),
       ctx.db.query("recipes").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("favorites").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("shoppingList").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
+      ctx.db.query("removedItems").withIndex("by_user_client", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("mealPlans").withIndex("by_user_date", (q) => q.eq("userId", userId)).collect(),
     ]);
 
@@ -144,6 +148,12 @@ export const exportMyData = query({
 
     return {
       exportedAt: new Date().toISOString(),
+      profile: user && {
+        name: user.name,
+        email: user.email ?? null,
+        bio: user.bio ?? null,
+        photoUrl: (await avatarOf(ctx, user)) ?? null,
+      },
       recipes: await Promise.all(
         recipes.map(async (recipe) => ({
           id: recipe._id,
@@ -174,6 +184,15 @@ export const exportMyData = query({
         isChecked: item.isChecked,
         category: item.category ?? null,
         recipeId: item.recipeId ?? null,
+        planDate: item.planDate ?? null,
+      })),
+      // Kept for a month; most rows are only a device's id for the item
+      removedItems: removedItems.map((item) => ({
+        removedAt: new Date(item.removedAt).toISOString(),
+        clientId: item.clientId ?? null,
+        ingredient: item.ingredient ?? null,
+        recipeId: item.recipeId ?? null,
+        planDate: item.planDate ?? null,
       })),
       mealPlans: await Promise.all(
         mealPlans.map(async (plan) => ({
@@ -181,7 +200,7 @@ export const exportMyData = query({
           mealType: plan.mealType,
           recipeId: plan.recipeId,
           title: await titleOf(plan.recipeId),
-          servings: plan.servings,
+          servings: plan.servings ?? null,
         }))
       ),
     };
