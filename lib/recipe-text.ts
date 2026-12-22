@@ -5,8 +5,26 @@ import { foldText, foldWord, ingredientParts, isFiller } from "./bg-words";
 
 // --- Timers -----------------------------------------------------------------
 
-const TIME_PATTERN =
-  /(\d+(?:[.,]\d+)?)(?:\s*(?:-|–|to|до)\s*(\d+(?:[.,]\d+)?))?\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|секунди|секунда|сек|минути|минута|мин|часа|час|ч)(?!\p{L})/giu;
+const UNIT =
+  "seconds?|secs?|minutes?|mins?|hours?|hrs?|секунди|секунда|сек|минути|минута|мин|часа|час|ч";
+const NUMBER = String.raw`\d+(?:[.,]\d+)?`;
+
+// One amount and its unit: "10 мин", "6-8 минути", "2 и половина часа",
+// "половин час", or the bare "час" that opens "час и половина"
+const TIME_PATTERN = new RegExp(
+  String.raw`(?:(?<number>${NUMBER})(?:\s*(?:-|–|to|до)\s*${NUMBER})?(?<andHalf>\s+и\s+половина)?\s*` +
+    String.raw`|(?<!\p{L})(?:(?<half>половин)\s+|(?:(?:един|една)\s+)?(?=(?:час|минута)\s+и\s)))` +
+    String.raw`(?<unit>${UNIT})(?!\p{L})`,
+  "giu"
+);
+
+// What may stand between "1 час" and "5 минути" of one time. A full stop only
+// after a shortened unit: "Печи 1 час. 5 минути преди края…" is two times.
+const JOINT = /^\s*(?:(?:и|and)\s+)?$/iu;
+const JOINT_AFTER_SHORT = /^\.?\s*(?:(?:и|and)\s+)?$/iu;
+const SHORT_UNIT = /(?<!\p{L})(?:ч|мин|сек|hrs?|mins?|secs?)$/iu;
+const AND_MORE = new RegExp(String.raw`^\s+и\s+${NUMBER}(?:\s*(?:-|–|до)\s*${NUMBER})?\s*(?:мин|сек)`, "iu");
+const AND_HALF = /^\s+и\s+половина(?!\p{L})/iu;
 
 const COOKING_VERBS = [
   "simmer", "bake", "boil", "cook", "fry", "sear", "roast", "rest", "marinate",
@@ -23,11 +41,56 @@ export type StepSegment =
   | { type: "text"; text: string }
   | { type: "timer"; text: string; seconds: number; label: string };
 
-function secondsFor(amount: number, unit: string): number {
+function secondsIn(unit: string): number {
   const u = unit.toLowerCase();
-  if (u.startsWith("h") || u.startsWith("ч")) return Math.round(amount * 3600);
-  if (u.startsWith("s") || u.startsWith("с")) return Math.round(amount);
-  return Math.round(amount * 60);
+  if (u.startsWith("h") || u.startsWith("ч")) return 3600;
+  if (u.startsWith("s") || u.startsWith("с")) return 1;
+  return 60;
+}
+
+type Time = { start: number; end: number; seconds: number };
+
+/** Every time in a step; "1 час и 5 минути" is one, two of the same unit are two. */
+function findTimes(step: string): Time[] {
+  const times: Time[] = [];
+  // The unit of the last time, while a smaller one may still add to it
+  let openUnit = 0;
+  for (const match of step.matchAll(TIME_PATTERN)) {
+    const { number, half, andHalf, unit } = match.groups!;
+    const size = secondsIn(unit);
+    const start = match.index;
+    let end = start + match[0].length;
+    const bare = !number && !half;
+    const amount = number ? Number(number.replace(",", ".")) + (andHalf ? 0.5 : 0) : half ? 0.5 : 1;
+    let seconds = Math.round(amount * size);
+
+    const last = times.at(-1);
+    if (last && number && size < openUnit) {
+      const joint = SHORT_UNIT.test(step.slice(0, last.end)) ? JOINT_AFTER_SHORT : JOINT;
+      if (joint.test(step.slice(last.end, start))) {
+        last.end = end;
+        last.seconds += seconds;
+        openUnit = size;
+        continue;
+      }
+    }
+
+    const tail = AND_HALF.exec(step.slice(end));
+    if (tail && !half && !andHalf) {
+      end += tail[0].length;
+      seconds += size / 2;
+      openUnit = 0;
+    } else {
+      // "час и 2 яйца" isn't a time: a bare unit needs minutes after it
+      if (bare && !AND_MORE.test(step.slice(end))) {
+        openUnit = 0;
+        continue;
+      }
+      openUnit = half || andHalf ? 0 : size;
+    }
+    times.push({ start, end, seconds });
+  }
+  return times;
 }
 
 /** Name a timer after the cooking verb just before the time, e.g. "Simmer". */
@@ -49,18 +112,16 @@ function labelFor(textBefore: string, fallback: string): string {
 export function segmentStep(step: string, fallbackLabel = "Таймер"): StepSegment[] {
   const segments: StepSegment[] = [];
   let last = 0;
-  for (const match of step.matchAll(TIME_PATTERN)) {
-    const index = match.index ?? 0;
-    const seconds = secondsFor(Number(match[1].replace(",", ".")), match[3]);
+  for (const { start, end, seconds } of findTimes(step)) {
     if (seconds <= 0 || seconds > 24 * 3600) continue;
-    if (index > last) segments.push({ type: "text", text: step.slice(last, index) });
+    if (start > last) segments.push({ type: "text", text: step.slice(last, start) });
     segments.push({
       type: "timer",
-      text: match[0],
+      text: step.slice(start, end),
       seconds,
-      label: labelFor(step.slice(0, index), fallbackLabel),
+      label: labelFor(step.slice(0, start), fallbackLabel),
     });
-    last = index + match[0].length;
+    last = end;
   }
   if (last < step.length) segments.push({ type: "text", text: step.slice(last) });
   return segments;
