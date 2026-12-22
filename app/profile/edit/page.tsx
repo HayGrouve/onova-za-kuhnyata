@@ -2,20 +2,20 @@
 
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useConvex } from "convex/react";
-import { ConvexError } from "convex/values";
 import { format } from "date-fns";
 import { api } from "../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ArrowLeft, Download, Loader2, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, Loader2, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { PRIVACY_URL } from "@/lib/legal";
+import { offlineStore } from "@/hooks/use-shopping-list";
+import { ProfileForm } from "@/components/profile/ProfileForm";
 
 const AKAUNT_URL = "https://onovaza.com/akaunt";
 const CONFIRM_WORD = "ИЗТРИЙ";
@@ -24,23 +24,12 @@ export default function SettingsPage() {
   const router = useRouter();
   const convex = useConvex();
   const user = useQuery(api.users.getMe);
-  const updateUser = useMutation(api.users.update);
   const deleteMyData = useMutation(api.accountDeletion.deleteMyData);
   const storeUser = useMutation(api.users.store);
 
-  const [bio, setBio] = useState("");
-  const [avatarUrl, setAvatarUrl] = useState("");
-  const [isSaving, setIsSaving] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const [isErasing, setIsErasing] = useState(false);
-
-  useEffect(() => {
-    if (user) {
-      setBio(user.bio || "");
-      setAvatarUrl(user.avatarUrl || "");
-    }
-  }, [user]);
 
   // The page renders after the profile loads, so the browser's own jump to
   // #danni misses; do it once the section exists.
@@ -55,34 +44,13 @@ export default function SettingsPage() {
   // one (you stay signed in) and land on an empty Кухнята.
   useEffect(() => {
     if (!isErasing || user !== null) return;
+    // The copy of the list kept on this device goes too
+    offlineStore.clear();
     void storeUser().finally(() => {
       toast.success("Данните ти са изтрити.");
       router.replace("/");
     });
   }, [isErasing, user, storeUser, router]);
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSaving(true);
-    try {
-      await updateUser({ bio, avatarUrl });
-      if (user && user.userId) {
-        router.push(`/profile/${user.userId}`);
-      } else {
-        router.push("/");
-      }
-    } catch (error) {
-      console.error("Failed to update profile:", error);
-      toast.error("Не успяхме да запазим страницата ти", {
-        description:
-          error instanceof ConvexError && typeof error.data === "string"
-            ? error.data
-            : "Провери връзката си и опитай пак. Промените ти са още тук.",
-      });
-    } finally {
-      setIsSaving(false);
-    }
-  };
 
   const handleExport = async () => {
     setIsExporting(true);
@@ -99,7 +67,7 @@ export default function SettingsPage() {
       URL.revokeObjectURL(url);
     } catch (error) {
       console.error("Failed to export data:", error);
-      toast.error("Не успяхме да изтеглим данните ти", {
+      toast.error("Не успях да изтегля данните ти", {
         description: "Провери връзката си и опитай пак.",
       });
     } finally {
@@ -116,7 +84,7 @@ export default function SettingsPage() {
     } catch (error) {
       console.error("Failed to delete data:", error);
       setIsErasing(false);
-      toast.error("Не успяхме да изтрием данните ти", {
+      toast.error("Не успях да изтрия данните ти", {
         description: "Провери връзката си и опитай пак.",
       });
     }
@@ -126,7 +94,7 @@ export default function SettingsPage() {
     return (
       <div className="container mx-auto max-w-md px-4 py-24 text-center" role="status">
         <Loader2 className="mx-auto size-8 animate-spin text-muted-foreground" aria-hidden />
-        <h1 className="mt-4 font-display text-2xl font-bold">Изтриваме данните ти…</h1>
+        <h1 className="mt-4 font-display text-2xl font-bold">Изтривам данните ти…</h1>
         <p className="mt-2 text-muted-foreground">Остани на тази страница, отнема няколко секунди.</p>
       </div>
     );
@@ -171,49 +139,7 @@ export default function SettingsPage() {
             <CardDescription>Това виждат другите на страницата ти на готвач.</CardDescription>
           </CardHeader>
           <CardContent>
-            <form onSubmit={handleSave} className="space-y-6">
-              <div className="space-y-2">
-                <Label htmlFor="name">Име</Label>
-                <Input id="name" value={user.name} disabled className="bg-muted" />
-                <p className="text-xs text-muted-foreground">
-                  <a href={AKAUNT_URL} className="underline underline-offset-4 hover:text-foreground">
-                    Името си сменяш в Акаунт.
-                  </a>
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="avatar">Линк към снимка</Label>
-                <Input
-                  id="avatar"
-                  name="avatarUrl"
-                  type="url"
-                  inputMode="url"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={avatarUrl}
-                  onChange={(e) => setAvatarUrl(e.target.value)}
-                  placeholder="https://example.com/snimka.jpg"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="bio">За теб</Label>
-                <Textarea
-                  id="bio"
-                  name="bio"
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                  placeholder="Как готвиш? Какво обичаш да правиш…"
-                  rows={4}
-                />
-              </div>
-
-              <Button type="submit" disabled={isSaving} className="w-full">
-                <Save className="w-4 h-4 mr-2" />
-                {isSaving ? "Запазваме…" : "Запази"}
-              </Button>
-            </form>
+            <ProfileForm user={user} accountUrl={AKAUNT_URL} />
           </CardContent>
         </Card>
 

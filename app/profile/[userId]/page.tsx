@@ -3,11 +3,10 @@
 import { useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, User as UserIcon, Settings } from "lucide-react";
+import { ArrowLeft, Settings } from "lucide-react";
 import Link from "next/link";
-import Image from "next/image";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { ChefPhoto } from "@/components/profile/ChefPhoto";
 import { RecipeCard } from "@/components/RecipeCard";
 import { RecipeCardSkeleton } from "@/components/RecipeCardSkeleton";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,8 +16,6 @@ export default function PublicProfilePage() {
   const userId = params.userId as string;
 
   const user = useQuery(api.users.get, { userId });
-  // The avatar is any https link the user entered; it may not be an image
-  const [brokenAvatar, setBrokenAvatar] = useState<string | null>(null);
   const currentUser = useQuery(api.users.getMe);
   
   const recipes = useQuery(api.recipes.listPublic, { userId });
@@ -66,24 +63,7 @@ export default function PublicProfilePage() {
       </div>
 
       <div className="flex flex-col items-center mb-10 text-center">
-        <div className="w-24 h-24 rounded-full bg-muted flex items-center justify-center overflow-hidden mb-4 relative">
-            {user.avatarUrl && brokenAvatar !== user.avatarUrl ? (
-                // Avatars can be any https link, not just the hosts next.config allows.
-                // Decorative: the name is the heading right below.
-                <Image
-                  src={user.avatarUrl}
-                  alt=""
-                  fill
-                  sizes="96px"
-                  className="object-cover"
-                  unoptimized
-                  referrerPolicy="no-referrer"
-                  onError={() => setBrokenAvatar(user.avatarUrl ?? null)}
-                />
-            ) : (
-                <UserIcon className="w-12 h-12 text-muted-foreground" />
-            )}
-        </div>
+        <ChefPhoto name={user.name} url={user.avatarUrl} className="mb-4" />
         <h1 className="font-display text-4xl font-bold tracking-tight">{user.name}</h1>
         {user.bio && <p className="text-muted-foreground mt-2 max-w-lg">{user.bio}</p>}
       </div>

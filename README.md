@@ -24,7 +24,7 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 | Where | Convex deployment | Clerk instance |
 | --- | --- | --- |
-| Production (armyant.app) | `descriptive-snail-667` (prod) | Chef's old dev instance (`good-puma-58`) until the cutover (chef#33), then онова за production |
+| Production (kuhnyata.onovaza.com) | `descriptive-snail-667` (prod) | онова за production (`clerk.onovaza.com`) |
 | Vercel previews | `hearty-kookabura-538` (dev) | онова за development (`fancy-bobcat-6703`) |
 | Local dev | `hearty-kookabura-538` (dev) | онова за development (`fancy-bobcat-6703`) |
 
@@ -34,12 +34,25 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 - Local setup: `vercel env pull .env.local --environment=development`, then keep `CONVEX_DEPLOYMENT=dev:hearty-kookabura-538` in `.env.local` (`npx convex dev` uses it). There is no `.env`; never commit `.env*` files.
 - Push functions to dev with `npx convex dev --once`. The Vercel build runs `next build` only, so it never deploys Convex functions.
 - Production Convex changes only through `npx convex deploy`, run from the PR head right before its merge, and only after the owner confirms.
-- `NEXT_PUBLIC_SITE_URL` sets `metadataBase` (`lib/site-url.ts`). It is unset everywhere until the cutover sets it in Production to `https://kuhnyata.onovaza.com`; until then the site uses Vercel's production domain, and localhost in dev.
+- `NEXT_PUBLIC_SITE_URL` sets `metadataBase` (`lib/site-url.ts`), also used by the sitemap and canonical links. In Production it is `https://kuhnyata.onovaza.com`; without it the site uses Vercel's production domain, and localhost in dev. `armyant.app`, the old address, redirects there.
 - UI copy is Bulgarian (informal "ти", no em or en dashes; `lib/copy.test.ts` checks the dashes). Difficulty, tags, aisles, meal types and days stay English keys in the data; `lib/labels.ts` holds their Bulgarian labels.
 - `node scripts/og-image.mjs "$PWD"` re-renders the images with words on them (`app/opengraph-image.png`, `public/mission.png`).
-- `POST /clerk/webhook` (`convex/http.ts`) erases a person on Clerk's `user.deleted`. It answers 503 until `CLERK_WEBHOOK_SIGNING_SECRET` is set on the Convex deployment; production gets its endpoint and secret at the cutover, not before.
+- `POST /clerk/webhook` (`convex/http.ts`) erases a person on Clerk's `user.deleted`. It answers 503 until `CLERK_WEBHOOK_SIGNING_SECRET` is set on the Convex deployment.
 - Dev data comes from the dev seed (`convex/devSeed.ts`), keyed by a Clerk user id and refused on any deployment but dev. Sign in once as a Clerk test user of the онова за dev instance (a `+clerk_test` email, code 424242; `clerk users create --app <онова за app> --instance dev --email you+clerk_test@example.com`), then: `npx convex run devSeed:seedTestUser '{"userId":"user_..."}'`.
-- The cutover wipe (`migrations:cutoverWipe`, chef#27) runs on production once, on cutover day (chef#33). Always run it with `{"dryRun":true}` first.
+
+### Working without the shared dev deployment
+
+`CONVEX_AGENT_MODE=anonymous npx convex dev` runs a Convex backend on your own machine and writes its address to `.env.local`. Take `CONVEX_DEPLOYMENT` and the `NEXT_PUBLIC_CONVEX_*` values out of `.env.local` first (keep a copy), and run it with Node 24 or older: it refuses "use node" actions on newer ones. Set `CLERK_JWT_ISSUER_DOMAIN` and `GEMINI_API_KEY` with `npx convex env set`.
+
+## AI calls
+
+Every AI call counts against two limits in `convex/rateLimit.ts`: one per person, and one a day for the whole app, so the bill has a ceiling. The daily limit is 500; set `AI_DAILY_LIMIT` on the Convex deployment to change it. Neither count is erased with a person's data. The shopping list finds aisles by itself (`convex/categories.ts`) and asks AI only about products it doesn't know.
+
+## Offline shopping list
+
+- Every change to the list is stored on the device first (`lib/offline-list.ts`) and sent when there is a connection (`components/offline/OfflineSync.tsx`, `shoppingList.sync`). Sending the same change twice does nothing the second time. When two devices tick the same thing, the later tick wins; a deleted item stays deleted.
+- `public/sw.js` keeps one page, `/shopping-list`, which has no personal data in its HTML, and the files it needs. It never touches Clerk, Convex or any other page's content. It is registered only in production builds, with the build in its address, so every deployment replaces it.
+- Signing out or switching accounts erases the saved list from the device.
 
 ## Learn More
 
