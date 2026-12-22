@@ -57,10 +57,12 @@ import {
   useModKey,
 } from "./shared";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
+import { plannedCookHref } from "@/lib/portions";
 
 type RecipeRef = { _id: Id<"recipes">; title: string };
 type Page = { kind: "recipe" | "plan"; recipe: RecipeRef; prevSearch: string };
 type Overview = FunctionReturnType<typeof api.commandPalette.suggestions>;
+type Week = FunctionReturnType<typeof api.mealPlans.getWeek>;
 type Meal = NonNullable<Overview>["meals"][number];
 
 const NAV: { href: string; label: string; icon: LucideIcon; keywords: string }[] = [
@@ -140,6 +142,8 @@ export function CommandPalette() {
 
   // Subscribe lazily: nothing is fetched until the palette is used once.
   const overview = useQuery(api.commandPalette.suggestions, hasOpened ? {} : "skip");
+  // Has how many people each meal is for, which cook mode opens with
+  const week = useQuery(api.mealPlans.getWeek, hasOpened ? {} : "skip");
 
   const addMeal = useMutation(api.mealPlans.add);
   const removeMeal = useMutation(api.mealPlans.remove);
@@ -217,10 +221,10 @@ export function CommandPalette() {
     });
 
   const placeholder = !page
-    ? "Търси рецепти и страници или напиши „добави мляко“…"
+    ? "Търси или „добави мляко“…"
     : page.kind === "recipe"
       ? "Какво искаш да направиш с нея?"
-      : "Избери ден и хранене… (напр. „чет вечеря“)";
+      : "Ден и хранене, напр. „чет вечеря“";
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -241,7 +245,7 @@ export function CommandPalette() {
               pop();
             }
           }}
-          className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:text-muted-foreground **:data-[slot=command-input-wrapper]:h-12 [&_[cmdk-item]]:py-2"
+          className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:text-muted-foreground **:data-[slot=command-input-wrapper]:h-12 [&_[cmdk-item]]:py-2 max-md:[&_[cmdk-item]]:min-h-11"
         >
           {page && (
             <div className="flex items-center gap-1 border-b px-2 py-1.5 text-xs text-muted-foreground">
@@ -249,7 +253,7 @@ export function CommandPalette() {
                 type="button"
                 onClick={pop}
                 aria-label="Назад"
-                className="rounded p-1 hover:bg-accent hover:text-foreground"
+                className="grid shrink-0 place-items-center rounded p-1 hover:bg-accent hover:text-foreground max-md:-my-1.5 max-md:-ml-2 max-md:size-11"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -277,6 +281,7 @@ export function CommandPalette() {
               <RootPage
                 search={search}
                 overview={overview}
+                week={week}
                 onGo={go}
                 onRecipe={(r) => push("recipe", r)}
                 onQuickAdd={quickAdd}
@@ -322,6 +327,7 @@ function useDebounced<T>(value: T, ms: number) {
 function RootPage({
   search,
   overview,
+  week,
   onGo,
   onRecipe,
   onQuickAdd,
@@ -329,6 +335,7 @@ function RootPage({
 }: {
   search: string;
   overview: Overview | undefined;
+  week: Week | undefined;
   onGo: (href: string) => void;
   onRecipe: (r: RecipeRef) => void;
   onQuickAdd: (ingredient: string) => void;
@@ -417,7 +424,7 @@ function RootPage({
   // ---- No query: suggestions -------------------------------------------
   if (!q) {
     // Wait for the first load so the top suggestion (not "Go to") gets selected.
-    if (overview === undefined) {
+    if (overview === undefined || week === undefined) {
       return (
         <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" /> Зареждам…
@@ -425,12 +432,12 @@ function RootPage({
       );
     }
     const today = todayName();
-    const upNext = (overview?.meals ?? [])
-      .filter((m) => m.day === today)
+    const upNext = week
+      .filter((m) => m.date === today && m.recipeTitle)
       .sort(
         (a, b) =>
-          MEAL_TYPES.indexOf(a.mealType as (typeof MEAL_TYPES)[number]) -
-          MEAL_TYPES.indexOf(b.mealType as (typeof MEAL_TYPES)[number])
+          MEAL_TYPES.indexOf(a.mealType.toLowerCase() as (typeof MEAL_TYPES)[number]) -
+          MEAL_TYPES.indexOf(b.mealType.toLowerCase() as (typeof MEAL_TYPES)[number])
       );
     const recent = (overview?.myRecipes ?? []).slice(0, 5);
     return (
@@ -441,11 +448,11 @@ function RootPage({
               <CommandItem
                 key={m._id}
                 value={`upnext:${m._id}`}
-                onSelect={() => onGo(`/recipe/${m.recipe._id}/cook`)}
+                onSelect={() => onGo(plannedCookHref(m.recipeId, m.servings))}
               >
                 <CookingPot />
                 <span className="truncate">
-                  Готви <span className="font-medium">{m.recipe.title}</span>
+                  Готви <span className="font-medium">{m.recipeTitle}</span>
                 </span>
                 <CommandShortcut className="tracking-normal">{mealTypeLabel(m.mealType)}</CommandShortcut>
               </CommandItem>

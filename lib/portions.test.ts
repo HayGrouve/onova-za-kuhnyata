@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { readScale, scaleLabel, validScale, writeScale } from "./portions";
+import { plannedCookHref, plannedRecipeHref, readScale, scaleLabel, validScale, writeScale } from "./portions";
 
 const read = (query: string, servings?: number) => readScale(new URLSearchParams(query), servings);
 
@@ -51,4 +51,15 @@ test("labels", () => {
   expect(scaleLabel(1.5, 4)).toBe("за 6 души");
   expect(scaleLabel(0.25, 4)).toBe("за 1 човек");
   expect(scaleLabel(0.5, undefined)).toBe("½×");
+});
+
+test("a planned meal opens with its own amount, never with none", () => {
+  const amount = (href: string, servings?: number) => readScale(new URL(href, "https://x.bg").searchParams, servings);
+  expect(plannedCookHref("r1", 6)).toBe("/recipe/r1/cook?people=6");
+  expect(amount(plannedCookHref("r1", 6), 4)).toBe(1.5);
+  // The recipe's own, with and without a number of people
+  expect(amount(plannedCookHref("r1", undefined), 4)).toBe(1);
+  expect(amount(plannedCookHref("r1", undefined))).toBe(1);
+  expect(plannedRecipeHref("r1", 6)).toBe("/recipe/r1?people=6");
+  expect(plannedRecipeHref("r1", undefined)).toBe("/recipe/r1");
 });

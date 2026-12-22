@@ -48,11 +48,13 @@ import { LikeButton } from "@/components/ui/like-button";
 import { useSearchParams } from "next/navigation";
 import { InstallLine } from "@/components/install-line";
 import { RecipeFilters } from "@/components/RecipeFilters";
+import { plannedCookHref, plannedRecipeHref } from "@/lib/portions";
 import { isoDate, weekdayOf, WEEK_DAYS } from "@/lib/shopping-lines";
 import { toast } from "sonner";
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetFooter,
   SheetHeader,
   SheetTitle,
@@ -310,6 +312,7 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
         <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-sm">
           <SheetHeader className="border-b">
             <SheetTitle className="font-display text-xl">Филтри</SheetTitle>
+            <SheetDescription className="sr-only">Избери какви рецепти да виждаш.</SheetDescription>
           </SheetHeader>
           <RecipeFilters {...filterProps} />
           <SheetFooter className="mt-0 flex-row border-t pb-[max(env(safe-area-inset-bottom),1rem)]">
@@ -398,10 +401,13 @@ function Feature({ recipes }: { recipes: Recipe[] }) {
   const planned = tonight && recipes.find((r) => r._id === tonight.recipeId);
   const recipe = planned || recipes.find((r) => r.imageUrl) || recipes[0];
   if (!recipe) return null;
+  const href = plannedRecipeHref(recipe._id, planned ? tonight?.servings : undefined);
+  // Not from the plan: cook mode picks up where it was left
+  const cookHref = planned ? plannedCookHref(recipe._id, tonight?.servings) : `/recipe/${recipe._id}/cook`;
 
   return (
     <section className="mt-12 grid overflow-hidden rounded-2xl border bg-card md:grid-cols-[1.4fr_1fr]">
-      <Link href={`/recipe/${recipe._id}`} tabIndex={-1} aria-hidden>
+      <Link href={href} tabIndex={-1} aria-hidden>
         <RecipePhoto
           src={recipe.imageUrl}
           title={recipe.title}
@@ -416,7 +422,7 @@ function Feature({ recipes }: { recipes: Recipe[] }) {
           {planned ? "В плана за довечера" : recipe === recipes[0] ? "Най-новата рецепта" : "От новите рецепти"}
         </p>
         <h2 className="text-balance break-words font-display text-3xl font-bold leading-[1.05] tracking-tight md:text-4xl">
-          <Link href={`/recipe/${recipe._id}`} className="hover:underline decoration-primary decoration-2 underline-offset-4">
+          <Link href={href} className="hover:underline decoration-primary decoration-2 underline-offset-4">
             {recipe.title}
           </Link>
         </h2>
@@ -435,7 +441,7 @@ function Feature({ recipes }: { recipes: Recipe[] }) {
         <div className="mt-2 flex flex-wrap gap-2">
           <Authenticated>
             <Button asChild size="lg">
-              <Link href={`/recipe/${recipe._id}/cook`}>
+              <Link href={cookHref}>
                 <Play />
                 Започни да готвиш
               </Link>
@@ -443,12 +449,12 @@ function Feature({ recipes }: { recipes: Recipe[] }) {
           </Authenticated>
           <Authenticated>
             <Button asChild size="lg" variant="ghost">
-              <Link href={`/recipe/${recipe._id}`}>Виж рецептата</Link>
+              <Link href={href}>Виж рецептата</Link>
             </Button>
           </Authenticated>
           <Unauthenticated>
             <Button asChild size="lg">
-              <Link href={`/recipe/${recipe._id}`}>Виж рецептата</Link>
+              <Link href={href}>Виж рецептата</Link>
             </Button>
           </Unauthenticated>
         </div>
@@ -501,6 +507,7 @@ function RecipeTile({ recipe, className }: { recipe: Recipe; className?: string 
         <Authenticated>
           <LikeButton
             isFavorite={recipe.isFavorite || false}
+            className="max-md:size-11"
             onClick={(e) => {
               e.preventDefault();
               toggleFavorite({ id: recipe._id }).catch((error) =>

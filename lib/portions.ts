@@ -46,6 +46,17 @@ export function readScale(params: URLSearchParams, servings: number | undefined)
   return validScale(number("scale"), servings);
 }
 
+/** The recipe with a planned meal's amount already chosen. */
+export const plannedRecipeHref = (recipeId: string, people: number | undefined) =>
+  `/recipe/${recipeId}${people ? `?people=${people}` : ""}`;
+
+/**
+ * Cook mode for a planned meal. No amount in the plan means the recipe's own;
+ * it's said out loud, or cook mode would use what was cooked last time.
+ */
+export const plannedCookHref = (recipeId: string, people: number | undefined) =>
+  `/recipe/${recipeId}/cook?${people ? `people=${people}` : "scale=1"}`;
+
 /**
  * Writes the amount into `params`. `explicit` keeps it even when it's the
  * recipe's own, so cook mode doesn't fall back to what was cooked last time.
