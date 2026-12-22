@@ -276,7 +276,10 @@ export function mergeLines<T extends { ingredient: string }>(rows: T[]): MergedL
     if (key.startsWith("=")) return { rows, text: `${shortest} ×${rows.length}` };
     // "сол на вкус" adds nothing to "1 ч.л. сол"
     if (units.size === 0) return { rows, text: shortest };
-    const [first, ...others] = [...units.values()];
+    // Weights and volumes first: "1 кг брашно + 2 с.л.", whichever came first
+    const [first, ...others] = [...units]
+      .sort(([a], [b]) => Number(b === "g" || b === "ml") - Number(a === "g" || a === "ml"))
+      .map(([, amounts]) => amounts);
     return {
       rows,
       text: [sumText(first.readings, first.originals), ...others.map((o) => amountText(o.readings))].join(" + "),
