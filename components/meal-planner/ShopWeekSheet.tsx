@@ -36,7 +36,7 @@ export function ShopWeekSheet({ isOpen, onClose }: { isOpen: boolean; onClose: (
   );
 }
 
-const BIG_CHECKBOX = "relative size-6 rounded-md after:absolute after:-inset-2.5 [&_svg]:size-4.5";
+const BIG_CHECKBOX = "relative size-6 rounded-[6px] after:absolute after:-inset-2.5 [&_svg]:size-4.5";
 
 function ShopWeek({ onClose }: { onClose: () => void }) {
   const planned = useQuery(api.shoppingList.plannedMeals, {});
@@ -147,7 +147,7 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
               <DayMeals
                 key={day}
                 label={dayLabel(day)}
-                note={index === todayIndex ? "днес" : index < todayIndex ? "мина, важи за другата седмица" : null}
+                note={index === todayIndex ? "днес" : index < todayIndex ? "за другата седмица" : null}
                 meals={dayMeals}
                 isChosen={isChosen}
                 onChoose={choose}
@@ -235,7 +235,7 @@ function DayMeals({
         />
         <label htmlFor={id} className="flex-1 cursor-pointer py-2 font-semibold">
           {label}
-          {note && <span className="ml-2 text-sm font-normal text-muted-foreground">{note}</span>}
+          {note && <span className="text-sm font-normal text-muted-foreground"> {note}</span>}
         </label>
       </div>
       <ul className="ml-9">

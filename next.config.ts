@@ -18,6 +18,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // `next dev` would otherwise write AGENTS.md and CLAUDE.md into the repo
+  agentRules: false,
   redirects: async () => legalRedirects,
   headers: async () => [
     { source: "/:path*", headers: securityHeaders },
@@ -30,6 +32,8 @@ const nextConfig: NextConfig = {
       process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || `local-${Date.now()}`,
   },
   images: {
+    // Photos from a Convex backend on this machine can't go through the optimizer
+    unoptimized: /\/\/(127\.0\.0\.1|localhost)/.test(process.env.NEXT_PUBLIC_CONVEX_URL ?? ""),
     remotePatterns: [
       {
         protocol: "https",

@@ -505,7 +505,9 @@ export default function MealPlannerPage() {
           </Button>
           <Button className="max-sm:flex-1" onClick={() => setIsShopOpen(true)}>
             <ShoppingCart />
-            Пазарувай за седмицата
+            <span>
+              Пазарувай<span className="max-sm:sr-only"> за седмицата</span>
+            </span>
           </Button>
           {mealPlans && mealPlans.length > 0 && (
             <DropdownMenu>

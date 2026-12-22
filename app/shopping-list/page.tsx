@@ -353,7 +353,7 @@ export default function ShoppingListPage() {
                           onCheckedChange={(checked) => setChecked(rows.map((item) => item.ref), checked === true)}
                           id={key}
                           // 24px to see, 44px to tap
-                          className="relative size-6 rounded-md after:absolute after:-inset-2.5 [&_svg]:size-4.5"
+                          className="relative size-6 rounded-[6px] after:absolute after:-inset-2.5 [&_svg]:size-4.5"
                         />
                         <label
                           htmlFor={key}
