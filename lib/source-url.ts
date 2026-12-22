@@ -2,6 +2,8 @@
 // read the recipe. Checked on the server when saved and again before linking.
 
 const MAX_LENGTH = 2000;
+/** Before cleaning: tracking can be long, but nothing honest is longer than this. */
+const MAX_RAW_LENGTH = 8000;
 
 // Who sent the visitor there: campaign and click ids
 const TRACKING =
@@ -16,7 +18,25 @@ const PRIVATE_WORDS = new Set([
 const PRIVATE_ENDING = /(?:token|(?:api|auth|access|private|secret|session)key|sess(?:ion)?id|signature|hmac|password)$/i;
 // Codes that open a page for one subscriber's friends (nytimes.com)
 const PRIVATE_NAMES = /^unlocked_article_code$/i;
-const EMAIL = /[^\s@]+@[^\s@]+\.\p{L}{2,}/u;
+// One character before the @ is enough; "[^\s@]+" would start over at every letter
+const EMAIL = /[^\s@]@[^\s@]+\.\p{L}{2}/u;
+
+/** Percent codes to text, run by run, so one broken code doesn't hide the rest. */
+const decode = (text: string) =>
+  text.replace(/(?:%[\da-f]{2})+/gi, (codes) => {
+    try {
+      return decodeURIComponent(codes);
+    } catch {
+      return codes.replace(/%40/g, "@");
+    }
+  });
+
+/** Whose link it was, also when encoded more than once. */
+function hasEmail(text: string): boolean {
+  const once = decode(text);
+  const twice = decode(once);
+  return [once, twice, decode(twice)].some((plain) => EMAIL.test(plain));
+}
 
 const words = (name: string) =>
   name
@@ -27,15 +47,8 @@ const words = (name: string) =>
 /** Whether a page still opens the same without it, and others shouldn't see it. */
 function shouldDrop(part: string): boolean {
   const [rawName, ...rawValue] = part.split("=");
-  const decode = (text: string) => {
-    try {
-      return decodeURIComponent(text.replace(/\+/g, " "));
-    } catch {
-      return text;
-    }
-  };
-  const name = decode(rawName);
-  const value = decode(rawValue.join("="));
+  const name = decode(rawName.replace(/\+/g, " "));
+  const value = decode(rawValue.join("=").replace(/\+/g, " "));
   return (
     TRACKING.test(name) ||
     PRIVATE_ENDING.test(name) ||
@@ -43,20 +56,22 @@ function shouldDrop(part: string): boolean {
     words(name).some((word) => PRIVATE_WORDS.has(word)) ||
     // A signed token under any other name
     /^eyJ[\w-]+\.[\w-]+\./.test(value) ||
-    // Whose link it was, also when encoded twice
-    [name, value, decode(value)].some((text) => EMAIL.test(text))
+    hasEmail(name) ||
+    hasEmail(value)
   );
 }
 
 /**
  * The address in a form safe to publish, or null: http(s) only, without
  * sign-in data, tracking or tokens. What the page needs (?id=, ?p=) stays
- * exactly as written.
+ * exactly as written. A path with somebody's email leaves only the site.
  */
 export function cleanSourceUrl(raw: string): string | null {
+  const address = raw.trim();
+  if (address.length > MAX_RAW_LENGTH) return null;
   let url: URL;
   try {
-    url = new URL(raw.trim());
+    url = new URL(address);
   } catch {
     return null;
   }
@@ -65,6 +80,7 @@ export function cleanSourceUrl(raw: string): string | null {
   url.username = "";
   url.password = "";
   url.hash = "";
+  if (url.pathname.split("/").some(hasEmail)) return `${url.origin}/`;
   url.pathname = url.pathname.replace(/;(?:jsessionid|phpsessid|sid)=[^/;]*/gi, "");
   url.search = url.search
     .slice(1)

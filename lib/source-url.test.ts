@@ -47,3 +47,36 @@ test("tracking and tokens are never published, what the page needs stays", () =>
   }
   expect(cleanSourceUrl("https://example.bg/r;jsessionid=AB12?id=1")).toBe("https://example.bg/r?id=1");
 });
+
+test("somebody's email in the path leaves only the site", () => {
+  for (const path of [
+    "u/ivan%40abv.bg",
+    "u/ivan@abv.bg/recipes/5?id=1",
+    "u/ivan%2540abv.bg",
+    "u/ivan%252540abv.bg",
+    "u/x;owner=ivan@abv.bg",
+    "%FF/ivan%40abv.bg%ff",
+    "u/%D0%B8%D0%B2%D0%B0%D0%BD%40%D0%BF%D0%BE%D1%89%D0%B0.%D0%B1%D0%B3",
+  ]) {
+    expect(cleanSourceUrl(`https://example.bg/${path}`), path).toBe("https://example.bg/");
+  }
+  for (const path of ["@ivan.petrov/musaka", "maps/@42.69,23.32,15z/data.html", "a@b/c.html", "%D1%81%D0%BE%D0%BB"]) {
+    expect(cleanSourceUrl(`https://example.bg/${path}`), path).toBe(`https://example.bg/${path}`);
+  }
+  expect(cleanSourceUrl("https://example.bg/r?u=ivan%40abv.bg%ff&id=1")).toBe("https://example.bg/r?id=1");
+});
+
+test("a long address is answered at once", () => {
+  const start = performance.now();
+  for (const long of ["a".repeat(80_000), "a@".repeat(40_000), "%25".repeat(27_000), " ".repeat(80_000) + "x"]) {
+    expect(cleanSourceUrl(`https://example.bg/${long}`)).toBeNull();
+    expect(cleanSourceUrl(`https://example.bg/r?x=${long}`)).toBeNull();
+  }
+  // As long as is still read
+  for (const unit of ["a", "a@", "a@b.", "%25", "%40", "."]) {
+    const value = unit.repeat(7_900 / unit.length);
+    cleanSourceUrl(`https://example.bg/${value}`);
+    expect(cleanSourceUrl(`https://example.bg/r?utm_x=${value}&id=1`)).toBe("https://example.bg/r?id=1");
+  }
+  expect(performance.now() - start).toBeLessThan(500);
+});
