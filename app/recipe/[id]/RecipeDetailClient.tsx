@@ -44,7 +44,7 @@ import {
 import { RecipePhoto } from "@/components/RecipeCard";
 import { PortionControl, UnitsControl } from "@/components/portion-control";
 import { formatIngredients } from "@/lib/quantities";
-import { peopleLabel, readScale, writeScale } from "@/lib/portions";
+import { peopleFor, peopleLabel, readScale, writeScale } from "@/lib/portions";
 import { cleanSourceUrl, sourceHost } from "@/lib/source-url";
 import { errorText } from "@/lib/error-text";
 import { useUnitSystem } from "@/hooks/use-unit-system";
@@ -272,7 +272,13 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
               {adding ? <Loader2 className="animate-spin" /> : <ShoppingBasket />}
               В списъка
             </Button>
-            <PlanRecipeButton recipeId={recipe._id} title={recipe.title} size="lg" className={ACTION} />
+            <PlanRecipeButton
+              recipeId={recipe._id}
+              title={recipe.title}
+              servings={servings ? peopleFor(servings, scale) : undefined}
+              size="lg"
+              className={ACTION}
+            />
             <Button
               size="icon-lg"
               variant="ghost"

@@ -104,7 +104,7 @@ export default function AboutPage() {
         <p className="text-lg mb-8 max-w-xl mx-auto">
           Влез с Акаунта си в онова за и започни своята готварска книга.
         </p>
-        <Button asChild size="lg" variant="secondary" className="font-semibold">
+        <Button asChild size="lg" variant="secondary" className="h-11 font-semibold">
           <Link href="/sign-in">Вход</Link>
         </Button>
       </div>
