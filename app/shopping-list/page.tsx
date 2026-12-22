@@ -295,7 +295,7 @@ export default function ShoppingListPage() {
         </div>
       ) : (
         <>
-          <div className="flex items-center justify-between gap-2 mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex gap-1 bg-muted p-1 rounded-md text-sm">
               {(["category", "recipe"] as const).map((value) => (
                 <Button
@@ -324,9 +324,9 @@ export default function ShoppingListPage() {
                 title="AI намира щанд за продуктите в „Други“"
               >
                 {isOrganizing ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  <Loader2 className="animate-spin" />
                 ) : (
-                  <Sparkles className="w-4 h-4 mr-2" />
+                  <Sparkles />
                 )}
                 {isOrganizing
                   ? "Подреждам…"

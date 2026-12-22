@@ -51,7 +51,7 @@ export function Navbar() {
         <Link
           href="/"
           aria-label="Онова за кухнята, начало"
-          className="w-fit whitespace-nowrap font-display text-xl font-extrabold tracking-tight"
+          className="w-fit whitespace-nowrap py-2 font-display text-xl font-extrabold tracking-tight"
         >
           <span className="font-medium text-muted-foreground max-sm:hidden">онова за </span>
           кухнята<span className="text-primary">.</span>

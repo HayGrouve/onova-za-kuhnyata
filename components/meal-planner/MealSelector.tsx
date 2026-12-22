@@ -59,7 +59,7 @@ export function MealSelector({
 
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="flex h-full w-full flex-col sm:max-w-[540px]">
+      <SheetContent className="flex h-full w-full flex-col p-0 sm:max-w-[540px]">
         <SheetHeader className="px-6 pt-6 pb-0 mb-0">
           <SheetTitle>Избери рецепта</SheetTitle>
           <SheetDescription>

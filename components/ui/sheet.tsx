@@ -76,7 +76,7 @@ function SheetContent({
       >
         {children}
         {/* 44px to tap, around the same 16px cross */}
-        <SheetPrimitive.Close className="focus:ring-ring absolute top-0.5 right-0.5 grid size-11 place-items-center rounded-md opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-inset focus:outline-hidden disabled:pointer-events-none">
+        <SheetPrimitive.Close className="focus-visible:ring-ring absolute top-0.5 right-0.5 grid size-11 place-items-center rounded-md opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus:outline-hidden disabled:pointer-events-none">
           <XIcon className="size-4" />
           <span className="sr-only">Затвори</span>
         </SheetPrimitive.Close>

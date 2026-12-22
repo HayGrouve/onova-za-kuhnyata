@@ -227,7 +227,11 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
         {newCount === 0 && remove.length === 0 ? (
           <div className="flex items-center justify-between gap-3" role="status">
             <p className="text-sm">
-              {products.length > 0 ? "Всичко от плана вече е в списъка." : "Няма какво да добавя."}
+              {products.length === 0
+                ? "Няма какво да добавя."
+                : had.length > 0
+                  ? "Останалото вече е в списъка."
+                  : "Всичко от плана вече е в списъка."}
             </p>
             <Button asChild variant="outline" className="max-md:h-11">
               <Link href="/shopping-list">Към списъка</Link>
@@ -271,7 +275,7 @@ function DayMeals({
           checked={on === 0 ? false : on === meals.length ? true : "indeterminate"}
           onCheckedChange={(checked) => onChoose(meals, checked === true)}
         />
-        <label htmlFor={id} className="flex-1 cursor-pointer py-2 font-semibold">
+        <label htmlFor={id} className="flex-1 cursor-pointer py-2.5 font-semibold">
           {label}
           {note && <span className="text-sm font-normal text-muted-foreground"> {note}</span>}
         </label>
