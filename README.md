@@ -55,6 +55,8 @@ Every Gemini call counts against three limits in `convex/rateLimit.ts`:
 
 Everything else needs a connection. Convex keeps a change made offline in memory without a word, so writes go through `useOnlineMutation` and `useOnlineAction` (`hooks/use-online.ts`), which refuse with "Няма връзка" instead, and pages say it with `OfflineNotice`.
 
+A lost connection doesn't sign anybody out. Clerk has no token to give offline, and Convex would take that for a sign-out until the next reload, so `lib/session-token.ts` waits and tries again for as long as Clerk has the session. That's why the provider is `ConvexProviderWithAuth` and not `ConvexProviderWithClerk`.
+
 ## Sizes for fingers
 
 The controls in `components/ui` are at least 44px high on phones and touch screens (the `touch:` variant in `app/globals.css`) and compact with a mouse. Don't set a phone height where a control is used. A small mark that must stay small gets `tap-area`, which enlarges only where it can be pressed.
