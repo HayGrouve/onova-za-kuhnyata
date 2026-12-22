@@ -1,9 +1,11 @@
 import { cache } from "react";
 import { Metadata } from "next";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { fetchQuery } from "convex/nextjs";
 import { auth } from "@clerk/nextjs/server";
 import { api } from "../../../convex/_generated/api";
+import { hasSessionCookie } from "@/lib/session-cookie";
 import { recipeJsonLd, toScriptJson } from "@/lib/recipe-json-ld";
 import { siteUrl } from "@/lib/site-url";
 import RecipeDetailClient, { type RecipeDetail } from "./RecipeDetailClient";
@@ -32,6 +34,9 @@ const getOwnTitle = cache(async (id: string) => {
   return own?.title ?? null;
 });
 
+/** Someone may be signed in, even if their token has run out meanwhile. */
+const mayBeOwner = async () => hasSessionCookie((await cookies()).getAll());
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
   const recipe = await getPublicRecipe(id);
@@ -40,7 +45,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (recipe === null) {
     // Titled for its owner, but kept out of social previews and search
     const own = await getOwnTitle(id).catch(() => null);
-    return { title: own ?? "Няма такава рецепта", robots: { index: false } };
+    const otherwise = (await mayBeOwner()) ? "Рецепта" : "Няма такава рецепта";
+    return { title: own ?? otherwise, robots: { index: false } };
   }
 
   const description = recipe.description || recipe.ingredients.slice(0, 6).join(", ");
@@ -75,11 +81,9 @@ export default async function RecipePage({ params }: Props) {
   const { id } = await params;
   const recipe = await getPublicRecipe(id);
 
-  if (recipe === null) {
-    // A failed check isn't a "no": let the browser find out
-    const own = await getOwnTitle(id).catch(() => undefined);
-    if (own === null) notFound();
-  }
+  // With a session, even an expired one, the recipe may be the visitor's own:
+  // the page opens empty and the browser finds out
+  if (recipe === null && !(await mayBeOwner())) notFound();
 
   return (
     <>

@@ -41,7 +41,7 @@ export function PlanRecipeButton({ recipeId, title, ...button }: Props) {
 
   const face = (
     <>
-      <CalendarPlus /> Сложи в плана
+      <CalendarPlus /> <span className="sr-only">Сложи</span> В плана
     </>
   );
   if (!isAuthenticated && !isLoading) {

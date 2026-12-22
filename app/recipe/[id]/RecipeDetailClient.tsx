@@ -1,6 +1,8 @@
 "use client";
 
-import { useConvexAuth, useQuery, useMutation, Authenticated, Unauthenticated } from "convex/react";
+import { useAuth } from "@clerk/nextjs";
+import { useSigningIn } from "@/hooks/use-signing-in";
+import { useQuery, useMutation, Authenticated, Unauthenticated } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { PlanRecipeButton } from "@/components/meal-planner/PlanRecipeButton";
 import { api } from "../../../convex/_generated/api";
@@ -51,13 +53,17 @@ import { difficultyLabel, formatMinutes, tagLabel } from "@/lib/labels";
 
 export type RecipeDetail = NonNullable<FunctionReturnType<typeof api.recipes.getPublic>>;
 
+// Two of these and two icons share one line on the narrowest phones
+const ACTION = "h-11 max-sm:flex-1 max-sm:gap-1.5 max-sm:has-[>svg]:px-2";
+
 function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetail | null }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const recipeId = id as Id<"recipes">;
-  const { isLoading: signingIn, isAuthenticated } = useConvexAuth();
-  const signedOut = !signingIn && !isAuthenticated;
+  const signingIn = useSigningIn();
+  const { isSignedIn } = useAuth();
+  const signedOut = !signingIn && !isSignedIn;
 
   // The server already rendered a public recipe; the live one takes over
   const live = useQuery(api.recipes.get, { id });
@@ -87,6 +93,12 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, []);
+
+  // The server doesn't name a page it couldn't check
+  const title = recipe === null ? "Няма такава рецепта" : recipe?.title;
+  useEffect(() => {
+    if (!initial && title) document.title = `${title} | Онова за кухнята`;
+  }, [initial, title]);
 
   // While it's being deleted the live query is already empty
   if (recipe === undefined || (recipe === null && deleting)) {
@@ -204,7 +216,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
       <div className="container mx-auto max-w-5xl px-4 pt-6 md:pt-10">
         <button
           onClick={goBack}
-          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground print:hidden"
+          className="-my-3 inline-flex min-h-11 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground print:hidden"
         >
           <ArrowLeft className="size-4" />
           Назад
@@ -240,7 +252,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
         )}
 
         {/* Phones: cooking gets its own line, the rest fit on the next */}
-        <div className="mt-8 flex flex-wrap items-center gap-2 print:hidden">
+        <div className="mt-8 flex flex-wrap items-center gap-x-1.5 gap-y-2 sm:gap-2 print:hidden">
           <Button asChild size="lg" className="h-12 text-base max-sm:w-full sm:h-11">
             {/* Signing in on the way brings you back to the same amount */}
             <Link href={signedOut ? `/sign-in?redirect_url=${encodeURIComponent(cookHref)}` : cookHref}>
@@ -254,13 +266,13 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
               variant="outline"
               onClick={handleAddToCart}
               disabled={adding}
-              className="h-11"
+              className={ACTION}
               aria-label="Добави в списъка за пазаруване"
             >
               {adding ? <Loader2 className="animate-spin" /> : <ShoppingBasket />}
               В списъка
             </Button>
-            <PlanRecipeButton recipeId={recipe._id} title={recipe.title} className="h-11" />
+            <PlanRecipeButton recipeId={recipe._id} title={recipe.title} size="lg" className={ACTION} />
             <Button
               size="icon-lg"
               variant="ghost"
@@ -272,7 +284,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
               <Heart className={cn(recipe.isFavorite && "fill-primary text-primary")} />
             </Button>
           </Authenticated>
-          {recipe.isPublic && (
+          {recipe.isPublic && !isOwner && (
             <Button size="icon-lg" variant="ghost" className="size-11" onClick={handleShare} aria-label="Сподели">
               <Share2 />
             </Button>
@@ -284,15 +296,21 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuItem asChild>
+              <DropdownMenuContent align="end">
+                {recipe.isPublic && (
+                  <DropdownMenuItem className="min-h-11" onSelect={() => void handleShare()}>
+                    <Share2 />
+                    Сподели
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem asChild className="min-h-11">
                   <Link href={`/create?edit=${recipeId}`}>
                     <Pencil />
                     Редактирай
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={() => setShowDeleteDialog(true)}>
+                <DropdownMenuItem variant="destructive" className="min-h-11" onSelect={() => setShowDeleteDialog(true)}>
                   <Trash2 />
                   Изтрий рецептата
                 </DropdownMenuItem>
