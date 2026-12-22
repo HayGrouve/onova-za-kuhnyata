@@ -5,7 +5,8 @@ import { canReadRecipe, readableRecipeId } from "./access";
 import { READ_BYTES_BUDGET } from "./feed";
 import { Doc, Id } from "./_generated/dataModel";
 import { getUserId, requireUserId } from "./lib/auth";
-import { mergeLines, planChanges, WEEK_DAYS } from "../lib/shopping-lines";
+import { resolveAmounts } from "../lib/quantities";
+import { mergeLines, planChanges, scaleLine, WEEK_DAYS } from "../lib/shopping-lines";
 
 export const MAX_ITEM_LENGTH = 300;
 export const MAX_BATCH = 200;
@@ -35,6 +36,59 @@ async function countRows(ctx: MutationCtx, userId: string) {
 }
 
 const LIST_FULL = `Списъкът ти за пазаруване е пълен (${MAX_LIST_ITEMS} продукта). Първо махни някои.`;
+
+// --- Rows that went away ------------------------------------------------------------
+
+/**
+ * Takes a row off the list. Remembers its device id, so a repeated `sync`
+ * can't bring it back, and a line bought for the plan, so it isn't asked for
+ * again before its meal.
+ */
+export async function deleteRow(ctx: MutationCtx, row: Doc<"shoppingList">) {
+  const { userId, clientId, planDate, recipeId, ingredient } = row;
+  const bought = row.isChecked && planDate && recipeId ? { planDate, recipeId, ingredient } : null;
+  if (clientId || bought) {
+    await ctx.db.insert("removedItems", { userId, removedAt: Date.now(), clientId, ...bought });
+  }
+  await ctx.db.delete(row._id);
+}
+
+async function wasRemoved(ctx: MutationCtx, userId: string, clientId: string) {
+  const gone = await ctx.db
+    .query("removedItems")
+    .withIndex("by_user_client", (q) => q.eq("userId", userId).eq("clientId", clientId))
+    .first();
+  return gone !== null;
+}
+
+/** Lines bought for the plan and since taken off the list, also ones for days that have passed. */
+async function boughtForPlan(ctx: QueryCtx, userId: string) {
+  const gone = await ctx.db
+    .query("removedItems")
+    .withIndex("by_user_plan", (q) => q.eq("userId", userId).gt("planDate", ""))
+    .order("desc")
+    .take(MAX_LIST_ITEMS);
+  return gone.flatMap(({ _id, planDate, recipeId, ingredient }) =>
+    planDate && recipeId && ingredient ? [{ _id, planDate, recipeId, ingredient }] : []
+  );
+}
+
+/** Forgets bought lines that are back on the list (Undo): the list itself remembers them again. */
+function boughtMemory(ctx: MutationCtx, userId: string) {
+  // Read once, however many come back
+  let gone: ReturnType<typeof boughtForPlan> | undefined;
+  return async (line: { planDate: string; recipeId: Id<"recipes">; ingredient: string }) => {
+    const rows = await (gone ??= boughtForPlan(ctx, userId));
+    const at = rows.findIndex(
+      ({ planDate, recipeId, ingredient }) =>
+        planDate === line.planDate && recipeId === line.recipeId && ingredient === line.ingredient
+    );
+    if (at === -1) return;
+    const [same] = rows.splice(at, 1);
+    // The row itself stays for its device id
+    await ctx.db.patch(same._id, { planDate: undefined, recipeId: undefined, ingredient: undefined });
+  };
+}
 
 // List all shopping list items for the authenticated user
 export const list = query({
@@ -155,6 +209,9 @@ type PlannedMealRow = {
   mealType: string;
   recipeId: Id<"recipes">;
   title: string;
+  /** For how many people, when the recipe says how many it feeds and the meal is for others */
+  servings?: number;
+  /** For that many */
   ingredients: string[];
 };
 
@@ -179,13 +236,19 @@ async function readPlannedMeals(ctx: QueryCtx, userId: string) {
     }
     const recipe = recipes.get(plan.recipeId);
     if (!recipe) continue;
+    const servings = recipe.servings ? plan.servings : undefined;
+    const scale = servings && recipe.servings ? servings / recipe.servings : 1;
+    const amounts = scale === 1 ? [] : resolveAmounts(recipe.ingredients, recipe.ingredientAmounts);
     meals.push({
       id: plan._id,
       day: plan.date,
       mealType: plan.mealType,
       recipeId: plan.recipeId,
       title: recipe.title,
-      ingredients: recipe.ingredients.map((line) => line.trim().slice(0, MAX_ITEM_LENGTH)).filter(Boolean),
+      servings,
+      ingredients: recipe.ingredients
+        .map((line, i) => scaleLine(line, amounts[i] ?? [], scale).trim().slice(0, MAX_ITEM_LENGTH))
+        .filter(Boolean),
     });
   }
   const order = (day: string) => (WEEK_DAYS as readonly string[]).indexOf(day);
@@ -194,13 +257,20 @@ async function readPlannedMeals(ctx: QueryCtx, userId: string) {
   return { meals, complete: true };
 }
 
-/** For the preview; the page works out what would change with `previewPlan`. */
+/**
+ * For the preview; the page works out what would change with `previewPlan`.
+ * `bought` are the lines bought for the plan that are no longer on the list.
+ */
 export const plannedMeals = query({
   args: {},
   handler: async (ctx) => {
     const userId = await getUserId(ctx);
-    if (!userId) return { meals: [], complete: true };
-    return await readPlannedMeals(ctx, userId);
+    if (!userId) return { meals: [], complete: true, bought: [] };
+    const bought = await boughtForPlan(ctx, userId);
+    return {
+      ...(await readPlannedMeals(ctx, userId)),
+      bought: bought.map(({ planDate, recipeId, ingredient }) => ({ planDate, recipeId, ingredient })),
+    };
   },
 });
 
@@ -219,7 +289,13 @@ const replacedRow = v.object({
   planDate: v.string(),
 });
 
-async function shopForMeals(ctx: MutationCtx, userId: string, wanted: Set<string> | null, today: string) {
+async function shopForMeals(
+  ctx: MutationCtx,
+  userId: string,
+  wanted: Set<string> | null,
+  today: string,
+  again: string[] = []
+) {
   const { meals, complete } = await readPlannedMeals(ctx, userId);
   if (!complete) {
     throw new ConvexError("Рецептите за седмицата са твърде много за наведнъж. Добави ги от всяка рецепта поотделно.");
@@ -231,11 +307,12 @@ async function shopForMeals(ctx: MutationCtx, userId: string, wanted: Set<string
   const { add, keep, remove, bought } = planChanges(
     meals.filter(({ id }) => !wanted || wanted.has(id)),
     rows,
-    today
+    today,
+    { remembered: await boughtForPlan(ctx, userId), again: new Set(again) }
   );
   if (rows.length - remove.length + add.length > MAX_LIST_ITEMS) throw new ConvexError(LIST_FULL);
 
-  for (const row of remove) await ctx.db.delete(row._id);
+  for (const row of remove) await deleteRow(ctx, row);
   const added: Id<"shoppingList">[] = [];
   for (const { ingredient, recipeId, planDate } of add) {
     added.push(
@@ -269,16 +346,21 @@ async function shopForMeals(ctx: MutationCtx, userId: string, wanted: Set<string
  * they are. The result goes to `undoPlan`.
  */
 export const shopForPlan = mutation({
-  args: { mealIds: v.array(v.id("mealPlans")), today: v.string() },
+  args: {
+    mealIds: v.array(v.id("mealPlans")),
+    today: v.string(),
+    /** Products already bought that they want once more, by `lineKey` */
+    again: v.optional(v.array(v.string())),
+  },
   returns: v.object({
     added: v.array(v.id("shoppingList")),
     kept: v.number(),
     bought: v.number(),
     replaced: v.array(replacedRow),
   }),
-  handler: async (ctx, { mealIds, today }) => {
+  handler: async (ctx, { mealIds, today, again }) => {
     const userId = await requireUserId(ctx);
-    return await shopForMeals(ctx, userId, new Set(mealIds), plausibleToday(today));
+    return await shopForMeals(ctx, userId, new Set(mealIds), plausibleToday(today), again);
   },
 });
 
@@ -291,7 +373,7 @@ export const undoPlan = mutation({
     if (replaced.length > MAX_LIST_ITEMS) throw new ConvexError("Твърде много продукти за връщане.");
     for (const id of added) {
       const row = await ctx.db.get(id);
-      if (row?.userId === userId && !row.isChecked) await ctx.db.delete(id);
+      if (row?.userId === userId && !row.isChecked) await deleteRow(ctx, row);
     }
     await assertRoomFor(ctx, userId, replaced.length);
     for (const row of replaced) {
@@ -341,7 +423,8 @@ const listChange = v.union(
  * Applies changes a device made, perhaps offline and perhaps hours ago, in
  * order. Safe to send twice. When another device was there first:
  *
- * - an item deleted meanwhile stays deleted
+ * - an item deleted meanwhile stays deleted, even when this device adds it
+ *   again because the first answer got lost
  * - the later tick wins, by the time it was made
  *
  * A change that can't be done (the list is full) comes back in `refused` with
@@ -368,26 +451,32 @@ export const sync = mutation({
 
     // Counted once: a count per added item would read a long list a hundred times
     let count = changes.some(({ kind }) => kind === "add") ? await countRows(ctx, userId) : 0;
+    const forgetBought = boughtMemory(ctx, userId);
     const refused: { index: number; reason: string }[] = [];
     for (const [index, change] of changes.entries()) {
       // A phone's clock can be ahead; nothing was ticked in the future
       const at = Math.min(change.at, now);
       if (change.kind === "add") {
         const clientId = change.clientId.slice(0, 64);
-        if (!clientId || (await find(clientId))) continue;
+        if (!clientId || (await find(clientId)) || (await wasRemoved(ctx, userId, clientId))) continue;
         try {
           const ingredient = cleanItem(change.ingredient);
           if (count >= MAX_LIST_ITEMS) throw new ConvexError(LIST_FULL);
+          const recipeId = await readableRecipeId(ctx, change.recipeId, userId);
+          const planDate = change.planDate?.slice(0, 10);
           await ctx.db.insert("shoppingList", {
             userId,
             ingredient,
             clientId,
             isChecked: change.isChecked ?? false,
             checkedAt: at,
-            recipeId: await readableRecipeId(ctx, change.recipeId, userId),
+            recipeId,
             category: aisleOf(ingredient, change.category),
-            planDate: change.planDate?.slice(0, 10),
+            planDate,
           });
+          if (change.isChecked && planDate && recipeId) {
+            await forgetBought({ planDate, recipeId, ingredient });
+          }
           count++;
         } catch (error) {
           if (!(error instanceof ConvexError)) throw error;
@@ -403,7 +492,7 @@ export const sync = mutation({
         const row = await find(item);
         if (!row) continue;
         if (change.kind === "remove") {
-          await ctx.db.delete(row._id);
+          await deleteRow(ctx, row);
           count--;
         } else if ((row.checkedAt ?? 0) <= at && row.isChecked !== change.isChecked) {
           await ctx.db.patch(row._id, { isChecked: change.isChecked, checkedAt: at });
@@ -455,7 +544,7 @@ export const remove = mutation({
     if (!item || item.userId !== userId) {
       throw new ConvexError("Това не е в твоя списък.");
     }
-    await ctx.db.delete(args.id);
+    await deleteRow(ctx, item);
   },
 });
 
@@ -470,7 +559,7 @@ export const removeBatch = mutation({
         if (!item || item.userId !== userId) {
           return; // Skip unauthorized or missing items
         }
-        await ctx.db.delete(id);
+        await deleteRow(ctx, item);
       })
     );
   },
@@ -487,7 +576,7 @@ export const clearChecked = mutation({
         .collect()
     ).filter((item) => item.isChecked);
 
-    await Promise.all(items.map((item) => ctx.db.delete(item._id)));
+    await Promise.all(items.map((item) => deleteRow(ctx, item)));
   },
 });
 
@@ -500,6 +589,6 @@ export const clearAll = mutation({
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .collect();
     
-    await Promise.all(items.map((item) => ctx.db.delete(item._id)));
+    await Promise.all(items.map((item) => deleteRow(ctx, item)));
   },
 });

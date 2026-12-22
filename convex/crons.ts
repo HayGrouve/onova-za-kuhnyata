@@ -24,4 +24,11 @@ crons.daily(
   {}
 );
 
+crons.daily(
+  "trim removed shopping items",
+  { hourUTC: 4, minuteUTC: 15 },
+  internal.cleanup.trimRemovedItems,
+  {}
+);
+
 export default crons;

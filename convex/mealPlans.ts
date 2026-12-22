@@ -1,6 +1,7 @@
 import { v, ConvexError } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { canReadRecipe } from "./access";
+import { RECIPE_LIMITS } from "../lib/constants";
 import { readableRecipes, takeWithinBudget } from "./feed";
 import { getUserId, requireUserId } from "./lib/auth";
 
@@ -43,8 +44,10 @@ export const getWeek = query({
         }
         return {
           ...meal,
-          recipeTitle: recipe?.title,
-          recipeImage: recipe?.storageId
+          // The recipe may have stopped saying how many it feeds
+          servings: recipe.servings ? meal.servings : undefined,
+          recipeTitle: recipe.title,
+          recipeImage: recipe.storageId
             ? await ctx.storage.getUrl(recipe.storageId)
             : null,
         };
@@ -59,9 +62,15 @@ export const add = mutation({
     date: v.string(), // Day of week
     mealType: v.string(),
     recipeId: v.id("recipes"),
+    /** For how many people, when it isn't what the recipe is written for */
+    servings: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
+    const { servings } = args;
+    if (servings !== undefined && !(Number.isInteger(servings) && servings >= 1 && servings <= RECIPE_LIMITS.servings)) {
+      throw new ConvexError(`Избери от 1 до ${RECIPE_LIMITS.servings} души.`);
+    }
     const slot = validSlot(args.date, args.mealType);
     const planned = await ctx.db
       .query("mealPlans")
@@ -78,6 +87,7 @@ export const add = mutation({
       userId,
       ...slot,
       recipeId: args.recipeId,
+      servings: recipe.servings ? servings : undefined,
     });
   },
 });

@@ -121,3 +121,23 @@ test("AI suggestions are mapped by recipe id, never by title", async () => {
   const plans = await t.run((ctx) => ctx.db.query("mealPlans").collect());
   expect(plans.map((p) => [p.date, p.mealType, p.recipeId])).toEqual([["Friday", "lunch", recipeId]]);
 });
+
+test("a meal keeps for how many people it's planned", async () => {
+  const { t, user, recipeId } = await setup();
+  const stew = await user.mutation(api.recipes.create, {
+    title: "Яхния", description: "", ingredients: ["1 кг картофи"], steps: ["Свари."], storageId: "", servings: 6,
+  });
+  const add = (id: typeof stew, servings?: number) =>
+    user.mutation(api.mealPlans.add, { date: "Monday", mealType: "dinner", recipeId: id, servings });
+  for (const wrong of [0, -1, 2.5, 101, NaN]) await expect(add(stew, wrong)).rejects.toThrow("от 1 до 100 души");
+  const meal = await add(stew, 9);
+  await add(stew);
+  // A recipe that doesn't say how many it feeds has nothing to scale by
+  await add(recipeId, 9);
+  const servings = async () => (await user.query(api.mealPlans.getWeek, {})).map((entry) => entry.servings);
+  expect(await servings()).toEqual([9, undefined, undefined]);
+
+  // Moving keeps it
+  await user.mutation(api.mealPlans.move, { id: meal, date: "Friday", mealType: "lunch" });
+  expect((await t.run((ctx) => ctx.db.get(meal)))?.servings).toBe(9);
+});
