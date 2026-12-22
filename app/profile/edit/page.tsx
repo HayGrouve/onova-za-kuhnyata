@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useQuery, useMutation, useConvex } from "convex/react";
+import { useQuery, useConvex } from "convex/react";
 import { format } from "date-fns";
 import { api } from "../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { PRIVACY_URL } from "@/lib/legal";
+import { errorText } from "@/lib/error-text";
+import { logFailure, useOnline, useOnlineMutation } from "@/hooks/use-online";
 import { offlineStore } from "@/hooks/use-shopping-list";
+import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { ProfileForm } from "@/components/profile/ProfileForm";
 
 const AKAUNT_URL = "https://onovaza.com/akaunt";
@@ -23,9 +26,10 @@ const CONFIRM_WORD = "ИЗТРИЙ";
 export default function SettingsPage() {
   const router = useRouter();
   const convex = useConvex();
+  const online = useOnline();
   const user = useQuery(api.users.getMe);
-  const deleteMyData = useMutation(api.accountDeletion.deleteMyData);
-  const storeUser = useMutation(api.users.store);
+  const deleteMyData = useOnlineMutation(api.accountDeletion.deleteMyData);
+  const storeUser = useOnlineMutation(api.users.store);
 
   const [isExporting, setIsExporting] = useState(false);
   const [confirmText, setConfirmText] = useState("");
@@ -55,7 +59,7 @@ export default function SettingsPage() {
   const handleExport = async () => {
     setIsExporting(true);
     try {
-      const data = await convex.query(api.accountDeletion.exportMyData, {});
+      const data = await online(() => convex.query(api.accountDeletion.exportMyData, {}), "repeat");
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -66,9 +70,9 @@ export default function SettingsPage() {
       link.remove();
       URL.revokeObjectURL(url);
     } catch (error) {
-      console.error("Failed to export data:", error);
+      logFailure("Failed to export data:", error);
       toast.error("Не успях да изтегля данните ти", {
-        description: "Провери връзката си и опитай пак.",
+        description: errorText(error),
       });
     } finally {
       setIsExporting(false);
@@ -82,10 +86,10 @@ export default function SettingsPage() {
     try {
       await deleteMyData({});
     } catch (error) {
-      console.error("Failed to delete data:", error);
+      logFailure("Failed to delete data:", error);
       setIsErasing(false);
       toast.error("Не успях да изтрия данните ти", {
-        description: "Провери връзката си и опитай пак.",
+        description: errorText(error),
       });
     }
   };
@@ -111,7 +115,7 @@ export default function SettingsPage() {
     return (
       <div className="container mx-auto max-w-md px-4 py-24 text-center">
         <h1 className="font-display text-2xl font-bold">Влез, за да видиш настройките си</h1>
-        <Button asChild className="mt-6 max-md:h-11">
+        <Button asChild className="mt-6">
           <Link href="/sign-in?redirect_url=%2Fprofile%2Fedit">Вход</Link>
         </Button>
       </div>
@@ -123,12 +127,13 @@ export default function SettingsPage() {
   return (
     <div className="container mx-auto p-4 max-w-2xl">
       <div className="mb-6">
-        <Button variant="ghost" className="pl-0 max-md:h-11" onClick={() => router.back()}>
+        <Button variant="ghost" className="pl-0" onClick={() => router.back()}>
           <ArrowLeft className="w-4 h-4 mr-2" /> Назад
         </Button>
       </div>
 
       <h1 className="font-display text-3xl font-bold mb-6">Настройки</h1>
+      <OfflineNotice className="mb-6">За да запазиш промени, трябва интернет.</OfflineNotice>
 
       <div className="space-y-8">
         <Card>
@@ -164,7 +169,7 @@ export default function SettingsPage() {
               <p className="text-sm text-muted-foreground">
                 Свали всичко като JSON файл, с линкове към снимките на рецептите.
               </p>
-              <Button type="button" variant="outline" className="max-md:h-11" onClick={handleExport} disabled={isExporting}>
+              <Button type="button" variant="outline" onClick={handleExport} disabled={isExporting}>
                 {isExporting ? <Loader2 className="animate-spin" /> : <Download />}
                 Изтегли данните си
               </Button>
@@ -188,12 +193,11 @@ export default function SettingsPage() {
                   name="confirm"
                   autoComplete="off"
                   spellCheck={false}
-                  className="max-md:h-11"
                   value={confirmText}
                   onChange={(e) => setConfirmText(e.target.value)}
                 />
               </div>
-              <Button type="submit" variant="destructive" className="max-md:h-11" disabled={!confirmed}>
+              <Button type="submit" variant="destructive" disabled={!confirmed}>
                 <Trash2 />
                 Изтрий данните
               </Button>

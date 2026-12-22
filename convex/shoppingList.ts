@@ -5,6 +5,7 @@ import { canReadRecipe, readableRecipeId } from "./access";
 import { READ_BYTES_BUDGET } from "./feed";
 import { Doc, Id } from "./_generated/dataModel";
 import { getUserId, requireUserId } from "./lib/auth";
+import { plannedAmount } from "../lib/portions";
 import { resolveAmounts } from "../lib/quantities";
 import { mergeLines, planChanges, scaleLine, WEEK_DAYS } from "../lib/shopping-lines";
 
@@ -211,7 +212,9 @@ type PlannedMealRow = {
   title: string;
   /** For how many people, when the recipe says how many it feeds and the meal is for others */
   servings?: number;
-  /** For that many */
+  /** How much of it, when the recipe doesn't say how many it feeds and it isn't as written */
+  scale?: number;
+  /** For that much */
   ingredients: string[];
 };
 
@@ -236,8 +239,8 @@ async function readPlannedMeals(ctx: QueryCtx, userId: string) {
     }
     const recipe = recipes.get(plan.recipeId);
     if (!recipe) continue;
-    const servings = recipe.servings ? plan.servings : undefined;
-    const scale = servings && recipe.servings ? servings / recipe.servings : 1;
+    const amount = plannedAmount(plan, recipe.servings);
+    const scale = amount.servings && recipe.servings ? amount.servings / recipe.servings : (amount.scale ?? 1);
     const amounts = scale === 1 ? [] : resolveAmounts(recipe.ingredients, recipe.ingredientAmounts);
     meals.push({
       id: plan._id,
@@ -245,7 +248,7 @@ async function readPlannedMeals(ctx: QueryCtx, userId: string) {
       mealType: plan.mealType,
       recipeId: plan.recipeId,
       title: recipe.title,
-      servings,
+      ...amount,
       ingredients: recipe.ingredients
         .map((line, i) => scaleLine(line, amounts[i] ?? [], scale).trim().slice(0, MAX_ITEM_LENGTH))
         .filter(Boolean),

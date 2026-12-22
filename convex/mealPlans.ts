@@ -2,6 +2,7 @@ import { v, ConvexError } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { canReadRecipe } from "./access";
 import { RECIPE_LIMITS } from "../lib/constants";
+import { plannedAmount, validScale } from "../lib/portions";
 import { WEEK_DAYS } from "../lib/shopping-lines";
 import { readableRecipes, takeWithinBudget } from "./feed";
 import { getUserId, requireUserId } from "./lib/auth";
@@ -44,8 +45,9 @@ export const getWeek = query({
         }
         return {
           ...meal,
-          // The recipe may have stopped saying how many it feeds
-          servings: recipe.servings ? meal.servings : undefined,
+          servings: undefined,
+          scale: undefined,
+          ...plannedAmount(meal, recipe.servings),
           recipeTitle: recipe.title,
           recipeImage: recipe.storageId
             ? await ctx.storage.getUrl(recipe.storageId)
@@ -64,12 +66,17 @@ export const add = mutation({
     recipeId: v.id("recipes"),
     /** For how many people, when it isn't what the recipe is written for */
     servings: v.optional(v.number()),
+    /** How much of it, for a recipe that doesn't say how many it feeds */
+    scale: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
-    const { servings } = args;
+    const { servings, scale } = args;
     if (servings !== undefined && !(Number.isInteger(servings) && servings >= 1 && servings <= RECIPE_LIMITS.servings)) {
       throw new ConvexError(`Избери от 1 до ${RECIPE_LIMITS.servings} души.`);
+    }
+    if (scale !== undefined && validScale(scale, undefined) === null) {
+      throw new ConvexError("Избери ½×, 1×, 2× или 3×.");
     }
     const slot = validSlot(args.date, args.mealType);
     const planned = await ctx.db
@@ -87,7 +94,7 @@ export const add = mutation({
       userId,
       ...slot,
       recipeId: args.recipeId,
-      servings: recipe.servings ? servings : undefined,
+      ...plannedAmount({ servings, scale }, recipe.servings),
     });
   },
 });

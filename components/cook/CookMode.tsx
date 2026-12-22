@@ -59,7 +59,7 @@ import {
 import { difficultyLabel, formatMinutes } from "@/lib/labels";
 import { cn, pluralize } from "@/lib/utils";
 import { formatIngredients } from "@/lib/quantities";
-import { readScale, scaleLabel, validScale, writeScale } from "@/lib/portions";
+import { readScale, recipeHref, scaleLabel, validScale, writeScale } from "@/lib/portions";
 import { remainingSeconds, type CookTimer } from "@/lib/cook-timers";
 import { useUnitSystem } from "@/hooks/use-unit-system";
 import { PortionControl, UnitsControl } from "@/components/portion-control";
@@ -178,7 +178,7 @@ function IngredientChecklist({
           <li key={i}>
             <label
               className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors hover:bg-muted/60",
+                "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors hover:bg-muted/60",
                 large ? "text-lg" : "text-sm",
                 highlight?.has(i) && !isChecked && "border-primary/40 bg-primary/5",
                 isChecked && "border-transparent bg-muted/40"
@@ -248,6 +248,8 @@ const TIMER_STATE: Record<CookTimer["status"], string> = {
 function ManualTimerButton({ onStart }: { onStart: (minutes: number) => void }) {
   const [open, setOpen] = useState(false);
   const [minutes, setMinutes] = useState("5");
+  // Closing gives focus back to the button, which would open its tooltip over the timers
+  const isReturning = useRef(false);
   const start = (m: number) => {
     // Cap at a day: huge values overflow the countdown display
     if (!Number.isFinite(m) || m <= 0 || m > MAX_TIMER_MINUTES) return;
@@ -257,7 +259,12 @@ function ManualTimerButton({ onStart }: { onStart: (minutes: number) => void }) 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip>
-        <TooltipTrigger asChild>
+        <TooltipTrigger
+          asChild
+          onFocus={(e) => {
+            if (isReturning.current) e.preventDefault();
+          }}
+        >
           <PopoverTrigger asChild>
             <Button variant="ghost" size="icon" className="size-11" aria-label="Добави таймер">
               <TimerReset className="h-5 w-5" />
@@ -266,7 +273,15 @@ function ManualTimerButton({ onStart }: { onStart: (minutes: number) => void }) 
         </TooltipTrigger>
         <TooltipContent>Добави таймер</TooltipContent>
       </Tooltip>
-      <PopoverContent align="end" className="w-64">
+      <PopoverContent
+        align="end"
+        aria-label="Нов таймер"
+        className="w-64"
+        onCloseAutoFocus={() => {
+          isReturning.current = true;
+          setTimeout(() => (isReturning.current = false));
+        }}
+      >
         <form
           className="space-y-3"
           onSubmit={(e) => {
@@ -593,7 +608,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
               ) : (
                 // Jump to any step without a permanent step list on screen
                 <DropdownMenu>
-                  <DropdownMenuTrigger className="-my-2 -ml-1 flex shrink-0 items-center gap-0.5 rounded px-1 py-2 hover:text-foreground">
+                  <DropdownMenuTrigger className="relative z-[1] -my-2 flex shrink-0 items-center gap-0.5 rounded py-2 pr-1 hover:text-foreground touch:-my-3 touch:min-h-11">
                     {onOverview ? "Подготовка" : `Стъпка ${step + 1} от ${total}`}
                     <ChevronDown className="h-3.5 w-3.5" />
                   </DropdownMenuTrigger>
@@ -711,7 +726,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
                 )}
                 <div className="mt-10 flex w-full max-w-md flex-col gap-3 sm:flex-row">
                   <Button asChild size="lg" className="h-14 w-full text-lg sm:w-auto sm:flex-1">
-                    <Link href={`/recipe/${recipe._id}`}>Към рецептата</Link>
+                    <Link href={recipeHref(recipe._id, scale, recipe.servings)}>Към рецептата</Link>
                   </Button>
                   <Button asChild size="lg" variant="outline" className="h-14 w-full text-lg sm:w-auto sm:flex-1">
                     <Link href="/">Сготви нещо друго</Link>
@@ -837,10 +852,10 @@ function CookSession({ recipe }: { recipe: Recipe }) {
               </Button>
             ) : (
               <>
-                <Button variant="outline" size="lg" className="h-14 flex-1 text-lg" onClick={prev}>
+                <Button variant="outline" size="lg" className="h-14 min-w-1/3 px-5 text-lg" onClick={prev}>
                   <ArrowLeft className="h-5 w-5" /> {step === 0 ? "Подготовка" : "Назад"}
                 </Button>
-                <Button size="lg" className="h-14 flex-[2] text-lg" onClick={next}>
+                <Button size="lg" className="h-14 flex-1 text-lg" onClick={next}>
                   {step === total - 1 ? (
                     <>
                       Готово <Check className="h-5 w-5" />

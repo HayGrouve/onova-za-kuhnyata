@@ -3,19 +3,20 @@
 // "Пазарувай за седмицата": shows what would go on the list before it does.
 import { useId, useMemo, useState } from "react";
 import Link from "next/link";
-import { useMutation, useQuery } from "convex/react";
-import { ConvexError } from "convex/values";
+import { useQuery } from "convex/react";
 import { Loader2, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useIsOffline } from "@/hooks/use-shopping-list";
+import { logFailure, useIsOffline, useOnlineMutation } from "@/hooks/use-online";
 import { once, useSingleFlight } from "@/hooks/use-single-flight";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
-import { peopleLabel } from "@/lib/portions";
+import { plannedLabel } from "@/lib/portions";
 import { isoDate, mergeLines, previewPlan, weekdayOf, WEEK_DAYS } from "@/lib/shopping-lines";
 import { cn, pluralize } from "@/lib/utils";
 import { NoConnection } from "@/components/offline/NoConnection";
+import { OfflineNotice } from "@/components/offline/OfflineNotice";
+import { errorText } from "@/lib/error-text";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -39,13 +40,13 @@ export function ShopWeekSheet({ isOpen, onClose }: { isOpen: boolean; onClose: (
   );
 }
 
-const BIG_CHECKBOX = "relative size-6 rounded-[6px] after:absolute after:-inset-2.5 [&_svg]:size-4.5";
+const BIG_CHECKBOX = "size-6 rounded-[6px] [&_svg]:size-4.5";
 
 function ShopWeek({ onClose }: { onClose: () => void }) {
   const planned = useQuery(api.shoppingList.plannedMeals, {});
   const list = useQuery(api.shoppingList.listWithDetails, {});
-  const shopForPlan = useMutation(api.shoppingList.shopForPlan);
-  const undoPlan = useMutation(api.shoppingList.undoPlan);
+  const shopForPlan = useOnlineMutation(api.shoppingList.shopForPlan);
+  const undoPlan = useOnlineMutation(api.shoppingList.undoPlan);
 
   const isOffline = useIsOffline();
   const [today] = useState(() => isoDate(new Date()));
@@ -92,20 +93,17 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
           action: {
             label: "Отмени",
             onClick: once(() =>
-              undoPlan({ added: result.added, replaced: result.replaced }).catch(() =>
-                toast.error("Не успях да го отменя. Провери списъка си.")
+              undoPlan({ added: result.added, replaced: result.replaced }).catch((error) =>
+                toast.error("Не успях да го отменя", { description: errorText(error, "Провери списъка си.") })
               )
             ),
           },
         }
       );
     } catch (error) {
-      console.error("Failed to shop for the plan:", error);
+      logFailure("Failed to shop for the plan:", error);
       toast.error("Не успях да добавя седмицата в списъка", {
-        description:
-          error instanceof ConvexError && typeof error.data === "string"
-            ? error.data
-            : "Провери връзката си и опитай пак.",
+        description: errorText(error),
       });
     }
   });
@@ -235,6 +233,7 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
       </div>
 
       <SheetFooter className="border-t px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <OfflineNotice>Ще добавиш продуктите, щом се върне.</OfflineNotice>
         {newCount === 0 && remove.length === 0 ? (
           <div className="flex items-center justify-between gap-3" role="status">
             <p className="text-sm">
@@ -244,12 +243,12 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
                   ? "Останалото вече е в списъка."
                   : "Всичко от плана вече е в списъка."}
             </p>
-            <Button asChild variant="outline" className="max-md:h-11">
+            <Button asChild variant="outline">
               <Link href="/shopping-list">Към списъка</Link>
             </Button>
           </div>
         ) : (
-          <Button size="lg" className="max-md:h-11" onClick={() => void submit()} disabled={isSaving || !planned.complete}>
+          <Button size="lg" onClick={() => void submit()} disabled={isSaving || isOffline || !planned.complete}>
             {isSaving ? <Loader2 className="animate-spin" /> : <ShoppingCart />}
             {newCount > 0 ? `Добави ${pluralize(newCount, "продукт", "продукта")}` : "Обнови списъка"}
           </Button>
@@ -259,7 +258,7 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
   );
 }
 
-type Meal = { id: string; day: string; mealType: string; title: string; servings?: number };
+type Meal = { id: string; day: string; mealType: string; title: string; servings?: number; scale?: number };
 
 function DayMeals({
   label,
@@ -307,7 +306,7 @@ function DayMeals({
               {meal.title}
               <span className="block text-xs text-muted-foreground">
                 {mealTypeLabel(meal.mealType)}
-                {meal.servings && `, за ${peopleLabel(meal.servings)}`}
+                {plannedLabel(meal) && `, ${plannedLabel(meal)}`}
               </span>
             </label>
           </li>

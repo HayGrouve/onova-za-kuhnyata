@@ -1,8 +1,9 @@
 "use client";
 
 import { once } from "@/hooks/use-single-flight";
+import { logFailure, useOnlineAction, useOnlineMutation } from "@/hooks/use-online";
 import { useShoppingList } from "@/hooks/use-shopping-list";
-import { useMutation, useAction } from "convex/react";
+import { NoticeLine } from "@/components/offline/OfflineNotice";
 import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,7 @@ import {
 import { useState, useMemo, useEffect } from "react";
 import { toast } from "sonner";
 import { cn, pluralize } from "@/lib/utils";
+import { errorText } from "@/lib/error-text";
 import { aisleLabel } from "@/lib/labels";
 import type { ListItem } from "@/lib/offline-list";
 import { mergeLines, type MergedLine } from "@/lib/shopping-lines";
@@ -83,8 +85,8 @@ const OWN = "own";
 
 export default function ShoppingListPage() {
   const { items, isOffline, waitingCount, add, setChecked, remove } = useShoppingList();
-  const organizeShoppingList = useAction(api.ai.organizeShoppingList);
-  const restoreShoppingListItems = useMutation(api.ai.restoreShoppingListItems);
+  const organizeShoppingList = useOnlineAction(api.ai.organizeShoppingList);
+  const restoreShoppingListItems = useOnlineMutation(api.ai.restoreShoppingListItems);
 
   const [newItem, setNewItem] = useState("");
   const [groupBy, setGroupBy] = useState<"category" | "recipe">("category");
@@ -123,13 +125,17 @@ export default function ShoppingListPage() {
             originals.length > 0
               ? {
                   label: "Отмени",
-                  onClick: once(() => restoreShoppingListItems({ items: originals })),
+                  onClick: once(() =>
+                    restoreShoppingListItems({ items: originals }).catch((error) =>
+                      toast.error("Не успях да върна щандовете", { description: errorText(error) })
+                    )
+                  ),
                 }
               : undefined,
         }
       );
     } catch (error: unknown) {
-      console.error("Failed to organize:", error);
+      logFailure("Failed to organize:", error);
       const reason =
         error instanceof ConvexError && typeof error.data === "string" ? error.data : null;
       toast.error("Не успях да подредя списъка", {
@@ -232,7 +238,7 @@ export default function ShoppingListPage() {
         {items.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Още действия">
+              <Button variant="ghost" size="icon" aria-label="Още действия">
                 <MoreHorizontal className="h-5 w-5" />
               </Button>
             </DropdownMenuTrigger>
@@ -257,18 +263,15 @@ export default function ShoppingListPage() {
       </div>
 
       {/* Always there, so screen readers hear it appear */}
-      <div role="status">
+      <div role="status" className={cn((isOffline || waitingCount > 0) && "mb-4")}>
         {(isOffline || waitingCount > 0) && (
-          <p className="mb-4 flex items-start gap-2 rounded-lg bg-muted px-3 py-2.5 text-sm">
-            <CloudOff className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <span>
-              {isOffline && "Няма връзка, но списъкът работи. "}
-              {waitingCount > 0 &&
-                (waitingCount === 1
-                  ? "1 промяна чака да се изпрати."
-                  : `${waitingCount} промени чакат да се изпратят.`)}
-            </span>
-          </p>
+          <NoticeLine>
+            {isOffline && "Няма връзка, но списъкът работи. "}
+            {waitingCount > 0 &&
+              (waitingCount === 1
+                ? "1 промяна чака да се изпрати."
+                : `${waitingCount} промени чакат да се изпратят.`)}
+          </NoticeLine>
         )}
       </div>
 
@@ -281,9 +284,8 @@ export default function ShoppingListPage() {
           value={newItem}
           onChange={(e) => setNewItem(e.target.value)}
           placeholder="Добави продукт, напр. мляко…"
-          className="max-md:h-11"
         />
-        <Button type="submit" size="icon" className="max-md:size-11" aria-label="Добави">
+        <Button type="submit" size="icon" aria-label="Добави">
           <Plus className="w-4 h-4" />
         </Button>
       </form>
@@ -305,7 +307,7 @@ export default function ShoppingListPage() {
                   onClick={() => handleSetGroupBy(value)}
                   aria-pressed={groupBy === value}
                   className={cn(
-                    "h-7 max-md:h-11",
+                    "h-7",
                     groupBy === value &&
                       "bg-background shadow-sm hover:bg-background"
                   )}
@@ -320,7 +322,7 @@ export default function ShoppingListPage() {
                 size="sm"
                 onClick={handleOrganize}
                 disabled={isOrganizing || cooldown > 0 || isOffline}
-                className="text-primary max-md:h-11"
+                className="text-primary"
                 title="AI намира щанд за продуктите в „Други“"
               >
                 {isOrganizing ? (
@@ -353,8 +355,7 @@ export default function ShoppingListPage() {
                           checked={isChecked}
                           onCheckedChange={(checked) => setChecked(rows.map((item) => item.ref), checked === true)}
                           id={key}
-                          // 24px to see, 44px to tap
-                          className="relative size-6 rounded-[6px] after:absolute after:-inset-2.5 [&_svg]:size-4.5"
+                          className="size-6 rounded-[6px] [&_svg]:size-4.5"
                         />
                         <label
                           htmlFor={key}
@@ -374,7 +375,7 @@ export default function ShoppingListPage() {
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="-mr-2 size-11 text-muted-foreground hover:text-destructive md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
+                          className="-mr-2 size-11 text-muted-foreground hover:text-destructive mouse:opacity-0 mouse:group-hover:opacity-100 focus-visible:opacity-100"
                           onClick={() => removeWithUndo(rows, `Махнах ${text}`)}
                           aria-label={`Махни ${text}`}
                         >

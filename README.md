@@ -52,3 +52,9 @@ Every Gemini call counts against three limits in `convex/rateLimit.ts`:
 - A change the server keeps failing on doesn't hold up the others. After four tries it is dropped, with a message, but only if the server refuses what is in it, or keeps failing it after saving another change of the same kind. When everything fails, everything waits, and the list says so.
 - `public/sw.js` keeps one page, `/shopping-list`, which has no personal data in its HTML, and the files it needs. It never touches Clerk, Convex or any other page's content. It is registered only in production builds, with the build in its address, so every deployment replaces it.
 - Signing out or switching accounts erases the saved list from the device.
+
+Everything else needs a connection. Convex keeps a change made offline in memory without a word, so writes go through `useOnlineMutation` and `useOnlineAction` (`hooks/use-online.ts`), which refuse with "Няма връзка" instead, and pages say it with `OfflineNotice`.
+
+## Sizes for fingers
+
+The controls in `components/ui` are at least 44px high on phones and touch screens (the `touch:` variant in `app/globals.css`) and compact with a mouse. Don't set a phone height where a control is used. A small mark that must stay small gets `tap-area`, which enlarges only where it can be pressed.

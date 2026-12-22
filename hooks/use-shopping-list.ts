@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { useConvexAuth, useConvexConnectionState, useQuery } from "convex/react";
+import { useConvexAuth, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import { CONNECTING_MS, subscribeToNetwork, useIsOffline } from "@/hooks/use-online";
 import {
   applyChanges,
   createOfflineStore,
@@ -42,36 +43,6 @@ export function useOfflineState() {
   return useSyncExternalStore(subscribe, offlineStore.read, () => NOTHING);
 }
 
-function subscribeToNetwork(listener: () => void) {
-  window.addEventListener("online", listener);
-  window.addEventListener("offline", listener);
-  return () => {
-    window.removeEventListener("online", listener);
-    window.removeEventListener("offline", listener);
-  };
-}
-
-const CONNECTING_MS = 4000;
-
-/**
- * Whether changes reach the server now. The browser's own flag misses a shop's
- * dead Wi-Fi, so a connection that stays down for a few seconds counts too.
- */
-export function useIsOffline() {
-  const isOnline = useSyncExternalStore(subscribeToNetwork, () => navigator.onLine, () => true);
-  const { isWebSocketConnected } = useConvexConnectionState();
-  const [isStuck, setIsStuck] = useState(false);
-  useEffect(() => {
-    if (isWebSocketConnected) return;
-    const timer = setTimeout(() => setIsStuck(true), CONNECTING_MS);
-    return () => {
-      clearTimeout(timer);
-      setIsStuck(false);
-    };
-  }, [isWebSocketConnected]);
-  return !isOnline || (!isWebSocketConnected && isStuck);
-}
-
 /** Whether changes have been waiting long enough to say so. */
 function useIsLate(oldestId: string | undefined) {
   const [lateId, setLateId] = useState<string>();
@@ -97,23 +68,57 @@ export function useSavedListUse(state: OfflineState) {
   });
 }
 
+/** Whose list this device changes now: the person signed in, or the saved list's owner. */
+function useListOwner() {
+  const { userId } = useAuth();
+  const state = useOfflineState();
+  const use = useSavedListUse(state);
+  return { state, use, owner: userId ?? (use === "show" ? (state.saved?.userId ?? null) : null) };
+}
+
 /**
- * The shopping list with this device's unsent changes on top. Every change is
- * stored first and sent by `OfflineSync`, so ticking works the same with and
- * without a connection.
+ * Changes to the shopping list, from any page. Every one is stored first and
+ * sent by `OfflineSync`, so they work the same with and without a connection.
+ */
+export function useListChanges() {
+  const { owner } = useListOwner();
+  const change = useCallback(
+    (...made: ChangeInput[]) => {
+      if (!owner) return;
+      const at = Date.now();
+      offlineStore.add(owner, made.map((one) => ({ ...one, id: crypto.randomUUID(), at }) as Change));
+    },
+    [owner]
+  );
+  /** Returns what `remove` needs to take them back. */
+  const add = useCallback(
+    (added: NewItem[]) => {
+      const made = added.map((item) => ({ kind: "add" as const, clientId: crypto.randomUUID(), ...item }));
+      change(...made);
+      return made.map(({ clientId }) => clientId);
+    },
+    [change]
+  );
+  const setChecked = useCallback(
+    (refs: string[], isChecked: boolean) => change({ kind: "check", items: refs, isChecked }),
+    [change]
+  );
+  const remove = useCallback((refs: string[]) => change({ kind: "remove", items: refs }), [change]);
+  return { add, setChecked, remove };
+}
+
+/**
+ * The shopping list with this device's unsent changes on top.
  *
  * `items` is undefined while loading, and null when there's no connection and
  * nothing saved to show.
  */
 export function useShoppingList() {
   const { isAuthenticated } = useConvexAuth();
-  const { userId } = useAuth();
   const rows = useQuery(api.shoppingList.listWithDetails, isAuthenticated ? {} : "skip");
-  const state = useOfflineState();
-  const use = useSavedListUse(state);
+  const { state, use, owner } = useListOwner();
   const isOffline = useIsOffline();
 
-  const owner = userId ?? (use === "show" ? (state.saved?.userId ?? null) : null);
   const savedRows = use === "show" ? state.saved?.rows : undefined;
   const shown = rows ?? savedRows;
   const changes = state.waiting && state.waiting.userId === owner ? state.waiting.changes : undefined;
@@ -123,33 +128,12 @@ export function useShoppingList() {
     [shown, changes]
   );
 
-  const change = useCallback(
-    (...made: ChangeInput[]) => {
-      if (!owner) return;
-      const at = Date.now();
-      offlineStore.add(owner, made.map((one) => ({ ...one, id: crypto.randomUUID(), at }) as Change));
-    },
-    [owner]
-  );
-  const add = useCallback(
-    (added: NewItem[]) =>
-      change(...added.map((item) => ({ kind: "add" as const, clientId: crypto.randomUUID(), ...item }))),
-    [change]
-  );
-  const setChecked = useCallback(
-    (refs: string[], isChecked: boolean) => change({ kind: "check", items: refs, isChecked }),
-    [change]
-  );
-  const remove = useCallback((refs: string[]) => change({ kind: "remove", items: refs }), [change]);
-
   return {
     items: items ?? (isOffline ? null : undefined),
     isOffline,
     /** Changes the person should know are still on this device only */
     waitingCount: isOffline || isLate ? (changes?.length ?? 0) : 0,
-    add,
-    setChecked,
-    remove,
+    ...useListChanges(),
   };
 }
 

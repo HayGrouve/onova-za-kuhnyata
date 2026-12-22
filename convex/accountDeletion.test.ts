@@ -170,7 +170,7 @@ test("the export holds your recipes with photo links, favourites, list and plans
   expect(data.removedItems).toMatchObject([{ clientId: "x", ingredient: null, planDate: null }]);
   expect(data.profile).toMatchObject({ bio: "Готвя в неделя", photoUrl: "https://example.bg/me.jpg" });
   expect(data.mealPlans).toEqual([
-    { date: "Monday", mealType: "dinner", recipeId: me.recipeIds[0], title: "Рецепта 0", servings: null },
+    { date: "Monday", mealType: "dinner", recipeId: me.recipeIds[0], title: "Рецепта 0", servings: null, scale: null },
   ]);
   await expect(t.query(api.accountDeletion.exportMyData, {})).rejects.toThrow();
 });

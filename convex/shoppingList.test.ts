@@ -201,6 +201,21 @@ describe("shopping for the plan", () => {
     expect((await user.query(api.shoppingList.list, {})).map((i) => i.ingredient)).toEqual(meals[0].ingredients);
   });
 
+  test("a meal of a recipe without servings is shopped for as many times as planned", async () => {
+    const t = convexTest(schema, modules);
+    const user = t.withIdentity(USER);
+    const recipeId = await user.mutation(api.recipes.create, {
+      title: "Питка", description: "", ingredients: ["500 г брашно"], steps: ["Изпечи."], storageId: "",
+    });
+    const slot = { date: "Friday", mealType: "dinner", recipeId };
+    await expect(user.mutation(api.mealPlans.add, { ...slot, scale: 1.7 })).rejects.toThrow("Избери ½×");
+    await user.mutation(api.mealPlans.add, { ...slot, scale: 2 });
+    expect(await user.query(api.mealPlans.getWeek, {})).toMatchObject([{ scale: 2 }]);
+    expect((await user.query(api.shoppingList.plannedMeals, {})).meals).toMatchObject([
+      { scale: 2, ingredients: ["1 кг брашно"] },
+    ]);
+  });
+
   test("a made-up date falls back to the server's", async () => {
     const { user, meals } = await planned();
     await user.mutation(api.shoppingList.shopForPlan, { mealIds: [meals.cake], today: "1999-01-01" });

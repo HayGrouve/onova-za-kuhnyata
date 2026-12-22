@@ -107,7 +107,9 @@ export function OfflineSync() {
       // Convex's own check of the arguments has no type; production may hide its
       // name, and then the change waits until another one goes through
       isRefusal: (error) => error instanceof ConvexError || String(error).includes("ArgumentValidationError"),
-      onRefused: (change, reason) => toast.error(`Не успях да ${wanted(change).what}`, { description: reason }),
+      onRefused: (change, reason) => 
+        // A whole recipe can be refused for one reason; say it once
+        toast.error(`Не успях да ${wanted(change).what}`, { id: `refused:${reason}`, description: reason }),
       onDropped: (change) => {
         const { what, retry } = wanted(change);
         toast.error(`Не успях да ${what}`, { description: `Опитах няколко пъти. ${retry}`, duration: 15_000 });

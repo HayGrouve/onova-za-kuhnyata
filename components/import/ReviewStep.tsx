@@ -2,7 +2,8 @@
 
 // Smart Import: review and edit the draft, then save it.
 import { useRef, useState } from "react";
-import { useAction, useMutation } from "convex/react";
+import { useOnlineAction, useOnlineMutation } from "@/hooks/use-online";
+import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -54,8 +55,8 @@ type Props = {
 
 export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
   const router = useRouter();
-  const save = useAction(api.importRecipe.save);
-  const generateUploadUrl = useMutation(api.recipes.generateUploadUrl);
+  const save = useOnlineAction(api.importRecipe.save);
+  const generateUploadUrl = useOnlineMutation(api.recipes.generateUploadUrl, "repeat");
 
   const { result, form, image } = editor;
   const { draft } = result;
@@ -281,17 +282,20 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
         />
       </FormSection>
 
-      <div data-sticky-actions className="sticky bottom-16 z-10 -mx-4 flex items-center gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur md:bottom-0">
-        <Button type="button" variant="ghost" onClick={onStartOver} disabled={saving} className="max-md:h-11">
-          <RotateCcw className="h-4 w-4" /> Отначало
-        </Button>
-        <span className="ml-auto hidden text-sm text-muted-foreground sm:inline">
-          {doneCount === required.length ? "Готова за запазване" : `${doneCount} от ${required.length} задължителни`}
-        </span>
-        <Button type="button" onClick={handleSave} disabled={saving} className="ml-auto min-w-40 max-md:h-11 sm:ml-0">
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-          {saving ? "Запазвам…" : "Запази рецептата"}
-        </Button>
+      <div data-sticky-actions className="sticky bottom-16 z-10 -mx-4 border-t bg-background/95 px-4 py-3 backdrop-blur md:bottom-0">
+        <OfflineNotice className="mb-3">Пиши спокойно, ще запазиш, щом се върне. Всичко е тук.</OfflineNotice>
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="ghost" onClick={onStartOver} disabled={saving}>
+            <RotateCcw className="h-4 w-4" /> Отначало
+          </Button>
+          <span className="ml-auto hidden text-sm text-muted-foreground sm:inline">
+            {doneCount === required.length ? "Готова за запазване" : `${doneCount} от ${required.length} задължителни`}
+          </span>
+          <Button type="button" onClick={handleSave} disabled={saving} className="ml-auto min-w-40 sm:ml-0">
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+            {saving ? "Запазвам…" : "Запази рецептата"}
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -338,7 +342,7 @@ function ProvenanceBanner({ editor }: { editor: Editor }) {
             href={source}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-w-0 items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            className="inline-flex min-w-0 items-center gap-1 text-muted-foreground underline-offset-4 touch:-my-2 touch:min-h-11 hover:text-foreground hover:underline"
           >
             <span className="truncate">{sourceHost(source)}</span>
             <ExternalLink className="h-3 w-3 shrink-0" />
@@ -558,7 +562,7 @@ function ExtrasEditor({
                 aria-pressed={on}
                 onClick={() => toggleTag(tag)}
                 className={cn(
-                  "rounded-full border px-2.5 py-1 text-xs transition-colors",
+                  "rounded-full border px-2.5 py-1 text-xs transition-colors touch:min-h-11 touch:px-3.5 touch:text-sm",
                   on
                     ? "border-primary bg-primary text-primary-foreground"
                     : "text-muted-foreground hover:border-foreground/30 hover:text-foreground"

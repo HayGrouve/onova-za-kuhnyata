@@ -5,7 +5,6 @@ import {
   Authenticated,
   Unauthenticated,
   useConvexAuth,
-  useMutation,
   useQuery,
 } from "convex/react";
 // The feed is built from merged index streams, whose pages must be pinned
@@ -13,6 +12,7 @@ import { usePaginatedQuery } from "convex-helpers/react";
 import { api } from "../convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import { useUser } from "@clerk/nextjs";
+import { useOnlineMutation } from "@/hooks/use-online";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { cn, pluralize } from "@/lib/utils";
@@ -42,7 +42,7 @@ import {
   UtensilsCrossed,
   X,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Badge, RemovableBadge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LikeButton } from "@/components/ui/like-button";
 import { useSearchParams } from "next/navigation";
@@ -194,7 +194,7 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
     query && activeFilterCount === 0 ? (
       <PantryResults terms={[query]} insteadOf={query} onClear={clear} />
     ) : (
-      <EmptyState filtered={browsing} onClear={clear} />
+      <EmptyState filtered={browsing} noneOfMine={mine && activeFilterCount === 1 && !query} onClear={clear} />
     )
   ) : browsing ? (
     <section className="mt-8">
@@ -240,7 +240,7 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
               <button
                 onClick={() => setSearch("")}
                 aria-label="Изчисти търсенето"
-                className="absolute right-4 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="absolute right-4 top-1/2 grid size-8 -translate-y-1/2 touch:right-1.5 touch:size-11 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <X className="size-4" />
               </button>
@@ -283,7 +283,7 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
       </div>
 
       {chipCount > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2 touch:gap-y-4 touch:py-2">
           {difficulty !== "all" && (
             <FilterChip label={difficultyLabel(difficulty)} onRemove={() => change({ difficulty: "all" })} />
           )}
@@ -301,7 +301,7 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
             variant="ghost"
             size="sm"
             onClick={clear}
-            className="h-7 px-2.5 text-muted-foreground"
+            className="h-7 px-2.5 text-muted-foreground touch:-my-2"
           >
             Изчисти всички
           </Button>
@@ -401,9 +401,9 @@ function Feature({ recipes }: { recipes: Recipe[] }) {
   const planned = tonight && recipes.find((r) => r._id === tonight.recipeId);
   const recipe = planned || recipes.find((r) => r.imageUrl) || recipes[0];
   if (!recipe) return null;
-  const href = plannedRecipeHref(recipe._id, planned ? tonight?.servings : undefined);
+  const href = plannedRecipeHref(recipe._id, planned ? tonight : undefined);
   // Not from the plan: cook mode picks up where it was left
-  const cookHref = planned ? plannedCookHref(recipe._id, tonight?.servings) : `/recipe/${recipe._id}/cook`;
+  const cookHref = planned ? plannedCookHref(recipe._id, tonight) : `/recipe/${recipe._id}/cook`;
 
   return (
     <section className="mt-12 grid overflow-hidden rounded-2xl border bg-card md:grid-cols-[1.4fr_1fr]">
@@ -422,7 +422,7 @@ function Feature({ recipes }: { recipes: Recipe[] }) {
           {planned ? "В плана за довечера" : recipe === recipes[0] ? "Най-новата рецепта" : "От новите рецепти"}
         </p>
         <h2 className="text-balance break-words font-display text-3xl font-bold leading-[1.05] tracking-tight md:text-4xl">
-          <Link href={href} className="hover:underline decoration-primary decoration-2 underline-offset-4">
+          <Link href={href} className="decoration-primary decoration-2 underline-offset-4 hover:underline touch:-my-1.5 touch:inline-block touch:py-1.5">
             {recipe.title}
           </Link>
         </h2>
@@ -470,7 +470,7 @@ function ShelfRow({ shelf, onSeeAll }: { shelf: Shelf; onSeeAll: () => void }) {
         <h2 className="font-display text-2xl font-bold tracking-tight">{shelf.title}</h2>
         <button
           onClick={onSeeAll}
-          className="group flex shrink-0 items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground"
+          className="group flex shrink-0 items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground touch:-my-2.5 touch:min-h-11"
         >
           Виж всички
           <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
@@ -498,7 +498,7 @@ function RecipeGrid({ recipes }: { recipes: Recipe[] }) {
 }
 
 function RecipeTile({ recipe, className }: { recipe: Recipe; className?: string }) {
-  const toggleFavorite = useMutation(api.recipes.toggleFavorite);
+  const toggleFavorite = useOnlineMutation(api.recipes.toggleFavorite);
   return (
     <RecipeCard
       recipe={recipe}
@@ -507,7 +507,6 @@ function RecipeTile({ recipe, className }: { recipe: Recipe; className?: string 
         <Authenticated>
           <LikeButton
             isFavorite={recipe.isFavorite || false}
-            className="max-md:size-11"
             onClick={(e) => {
               e.preventDefault();
               toggleFavorite({ id: recipe._id }).catch((error) =>
@@ -573,7 +572,7 @@ function PantryResults({
           >
             <RecipePhoto src={r.imageUrl} title={r.title} alt="" sizes="104px" className="aspect-square rounded-lg" />
             <div className="min-w-0 py-1">
-              <h3 className="line-clamp-2 break-words font-display text-lg font-semibold leading-tight tracking-tight">{r.title}</h3>
+              <h2 className="line-clamp-2 break-words font-display text-lg font-semibold leading-tight tracking-tight">{r.title}</h2>
               <p className="mt-1 text-sm font-medium text-primary">
                 Имаш {r.matchCount} от {r.ingredients.length}
               </p>
@@ -591,14 +590,23 @@ function PantryResults({
   );
 }
 
-function EmptyState({ filtered, onClear }: { filtered: boolean; onClear: () => void }) {
+function EmptyState({
+  filtered,
+  noneOfMine = false,
+  onClear,
+}: {
+  filtered: boolean;
+  /** Only "Моите рецепти" is on, so the person hasn't written any yet */
+  noneOfMine?: boolean;
+  onClear: () => void;
+}) {
   return (
     <div
       // Announced when a search or filter leaves nothing to show
       role="status"
       className="mt-12 flex flex-col items-center gap-4 rounded-2xl border border-dashed px-6 py-16 text-center"
     >
-      {filtered ? (
+      {filtered && !noneOfMine ? (
         <>
           <SearchX className="size-10 text-muted-foreground" strokeWidth={1.5} />
           <p className="font-display text-xl font-semibold">Нищо не отговаря</p>
@@ -613,8 +621,10 @@ function EmptyState({ filtered, onClear }: { filtered: boolean; onClear: () => v
         <>
           <UtensilsCrossed className="size-10 text-muted-foreground" strokeWidth={1.5} />
           <Authenticated>
-            <p className="font-display text-xl font-semibold">Готварската ти книга е празна</p>
-            <p className="max-w-sm text-muted-foreground">Напиши рецепта или я добави от линк или снимка.</p>
+            <p className="font-display text-xl font-semibold">
+              {noneOfMine ? "Още нямаш свои рецепти" : "Готварската ти книга е празна"}
+            </p>
+            <p className="max-w-sm text-muted-foreground">Напиши първата или я добави от линк или снимка.</p>
             <div className="flex flex-wrap justify-center gap-2">
               <Button asChild>
                 <Link href="/create">
@@ -698,16 +708,9 @@ function QuickFilter({ on, onClick, children }: { on: boolean; onClick: () => vo
 
 function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
   return (
-    <Badge variant="secondary" className="h-7 gap-1 rounded-full pl-3 pr-1 text-sm font-normal">
+    <RemovableBadge onRemove={onRemove} removeLabel={`Махни филтъра ${label}`}>
       {label}
-      <button
-        onClick={onRemove}
-        className="rounded-full p-1 hover:bg-foreground/10"
-        aria-label={`Махни филтъра ${label}`}
-      >
-        <X className="size-3" />
-      </button>
-    </Badge>
+    </RemovableBadge>
   );
 }
 
@@ -743,7 +746,7 @@ function SignInBanner() {
           localStorage.setItem(BANNER_DISMISSED_KEY, "true");
           setDismissed(true);
         }}
-        className="-m-1.5 rounded-full p-1.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+        className="-m-1.5 grid place-items-center rounded-full p-1.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground touch:-m-2 touch:size-11"
         aria-label="Скрий"
       >
         <X className="h-4 w-4" />

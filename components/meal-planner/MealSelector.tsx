@@ -21,7 +21,7 @@ import { Search, Loader2, Clock, Heart } from "lucide-react";
 import { RecipePhoto } from "@/components/RecipeCard";
 
 import { NoConnection } from "@/components/offline/NoConnection";
-import { useIsOffline } from "@/hooks/use-shopping-list";
+import { useIsOffline } from "@/hooks/use-online";
 import { useDebounce } from "@/hooks/use-debounce";
 
 export function MealSelector({
@@ -81,7 +81,7 @@ export function MealSelector({
               autoComplete="off"
               aria-label="Търси рецепти"
               placeholder="Търси рецепти…"
-              className="pl-8 max-md:h-11"
+              className="pl-8"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -93,7 +93,7 @@ export function MealSelector({
               checked={favoritesOnly}
               onCheckedChange={setFavoritesOnly}
             />
-            <Label htmlFor="favorites-mode" className="max-md:min-h-11">Само любими</Label>
+            <Label htmlFor="favorites-mode" className="touch:min-h-11">Само любими</Label>
           </div>
         </div>
 
@@ -153,7 +153,7 @@ export function MealSelector({
               {status === "CanLoadMore" && (
                 <Button
                   variant="ghost"
-                  className="mt-2 w-full max-md:h-11"
+                  className="mt-2 w-full"
                   onClick={() => loadMore(10)}
                   disabled={isLoading}
                 >

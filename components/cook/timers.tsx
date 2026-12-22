@@ -114,7 +114,8 @@ export function CookTimerBar() {
   const others = timers.length - 1;
 
   return (
-    <div
+    <section
+      aria-label="Таймери"
       data-timer-bar
       className={cn(
         "fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 flex h-14 items-center border-t bg-card shadow-sm print:hidden",
@@ -158,6 +159,6 @@ export function CookTimerBar() {
       <span className="sr-only" role="status">
         {done ? `${timer.label}: готово` : ""}
       </span>
-    </div>
+    </section>
   );
 }

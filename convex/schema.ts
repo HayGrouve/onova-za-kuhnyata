@@ -127,6 +127,9 @@ export default defineSchema({
     recipeId: v.id("recipes"),
     // For how many people; without it, as many as the recipe is written for
     servings: v.optional(v.number()),
+    // How much of a recipe that doesn't say how many it feeds, e.g. 2 for a
+    // double amount; without it, as written
+    scale: v.optional(v.number()),
   })
     .index("by_user_date", ["userId", "date"])
     .index("by_recipe", ["recipeId"]),

@@ -3,6 +3,7 @@
 // people instead. The choice travels in the URL, so it survives sharing,
 // opening cook mode and signing in on the way there.
 import { RECIPE_LIMITS } from "./constants";
+import { WEEK_DAYS } from "./shopping-lines";
 
 /** The steps offered when nobody said how many people the recipe is for. */
 export const SCALES = [
@@ -46,16 +47,60 @@ export function readScale(params: URLSearchParams, servings: number | undefined)
   return validScale(number("scale"), servings);
 }
 
-/** The recipe with a planned meal's amount already chosen. */
-export const plannedRecipeHref = (recipeId: string, people: number | undefined) =>
-  `/recipe/${recipeId}${people ? `?people=${people}` : ""}`;
+// --- Planned meals ------------------------------------------------------------------
+
+/**
+ * How much of a recipe a planned meal is for, when it isn't what the recipe is
+ * written for: people, or a scale if the recipe doesn't say how many it feeds.
+ */
+export type PlannedAmount = { servings?: number; scale?: number };
+
+/** What was planned, in the recipe's terms now: it may have said since how many it feeds. */
+export function plannedAmount({ servings, scale }: PlannedAmount, recipeServings: number | undefined): PlannedAmount {
+  if (recipeServings) {
+    const people = servings ?? (scale && peopleFor(recipeServings, scale));
+    return people ? { servings: people } : {};
+  }
+  const valid = validScale(scale, undefined);
+  return valid && valid !== 1 ? { scale: valid } : {};
+}
+
+/** "за 6 души", "2×", or null for the recipe's own amount. */
+export const plannedLabel = ({ servings, scale }: PlannedAmount) =>
+  servings ? `за ${peopleLabel(servings)}` : scale ? scaleLabel(scale, undefined) : null;
+
+const plannedQuery = ({ servings, scale }: PlannedAmount) =>
+  servings ? `?people=${servings}` : scale ? `?scale=${scale}` : "";
+
+/** The recipe with a planned meal's amount already chosen. Every link from the plan uses this or the next one. */
+export const plannedRecipeHref = (recipeId: string, amount: PlannedAmount = {}) =>
+  `/recipe/${recipeId}${plannedQuery(amount)}`;
 
 /**
  * Cook mode for a planned meal. No amount in the plan means the recipe's own;
  * it's said out loud, or cook mode would use what was cooked last time.
  */
-export const plannedCookHref = (recipeId: string, people: number | undefined) =>
-  `/recipe/${recipeId}/cook?${people ? `people=${people}` : "scale=1"}`;
+export const plannedCookHref = (recipeId: string, amount: PlannedAmount = {}) =>
+  `/recipe/${recipeId}/cook${plannedQuery(amount) || "?scale=1"}`;
+
+/** The next time a recipe is on the repeating week's plan, today included. */
+export function nextPlanned<Meal extends { recipeId: string; date: string }>(
+  week: Meal[],
+  recipeId: string,
+  today: string
+): Meal | undefined {
+  const start = (WEEK_DAYS as readonly string[]).indexOf(today);
+  const daysAhead = ({ date }: Meal) => ((WEEK_DAYS as readonly string[]).indexOf(date) - start + 7) % 7;
+  return week.filter((meal) => meal.recipeId === recipeId).sort((a, b) => daysAhead(a) - daysAhead(b))[0];
+}
+
+// --- The address --------------------------------------------------------------------
+
+/** The recipe page with an amount chosen; the recipe's own needs no saying. */
+export function recipeHref(recipeId: string, scale: number, servings: number | undefined): string {
+  const query = writeScale(new URLSearchParams(), scale, servings).toString();
+  return `/recipe/${recipeId}${query && `?${query}`}`;
+}
 
 /**
  * Writes the amount into `params`. `explicit` keeps it even when it's the

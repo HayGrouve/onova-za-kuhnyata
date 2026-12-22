@@ -2,7 +2,8 @@
 
 // Smart Import: source → working → review flow.
 import { useEffect, useRef, useState } from "react";
-import { useAction, useMutation } from "convex/react";
+import { useOnlineAction, useOnlineMutation } from "@/hooks/use-online";
+import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -32,10 +33,10 @@ type Phase =
 const NO_COOLDOWN: Record<SourceKind, number> = { link: 0, text: 0, photo: 0 };
 
 export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; initialText?: string }) {
-  const fromUrl = useAction(api.importRecipe.fromUrl);
-  const fromText = useAction(api.importRecipe.fromText);
-  const fromPhoto = useAction(api.importRecipe.fromPhoto);
-  const generateUploadUrl = useMutation(api.recipes.generateUploadUrl);
+  const fromUrl = useOnlineAction(api.importRecipe.fromUrl);
+  const fromText = useOnlineAction(api.importRecipe.fromText);
+  const fromPhoto = useOnlineAction(api.importRecipe.fromPhoto);
+  const generateUploadUrl = useOnlineMutation(api.recipes.generateUploadUrl, "repeat");
 
   const [phase, setPhase] = useState<Phase>({ name: "source" });
   const [tab, setTab] = useState<SourceKind>(initialText && !initialUrl ? "text" : "link");
@@ -186,6 +187,9 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
             ? "Поправи каквото не е наред и я запази в готварската си книга."
             : "Постави линк, текст или снимка. Ще прегледаш всичко, преди да се запази."}
         </p>
+        {phase.name !== "review" && (
+          <OfflineNotice className="mt-4">За да прочета рецептата, трябва интернет.</OfflineNotice>
+        )}
       </header>
 
       {phase.name === "source" && (

@@ -201,6 +201,7 @@ export const exportMyData = query({
           recipeId: plan.recipeId,
           title: await titleOf(plan.recipeId),
           servings: plan.servings ?? null,
+          scale: plan.scale ?? null,
         }))
       ),
     };

@@ -5,17 +5,19 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
-import { ConvexError } from "convex/values";
+import { useConvexAuth, useQuery } from "convex/react";
 import { CalendarPlus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { useIsOffline, useOnlineMutation } from "@/hooks/use-online";
 import { once, useSingleFlight } from "@/hooks/use-single-flight";
+import { errorText } from "@/lib/error-text";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
-import { peopleLabel } from "@/lib/portions";
+import { plannedLabel, type PlannedAmount } from "@/lib/portions";
 import { isoDate, weekdayOf, WEEK_DAYS } from "@/lib/shopping-lines";
 import { cn } from "@/lib/utils";
+import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -33,11 +35,11 @@ type Props = {
   recipeId: Id<"recipes">;
   /** The recipe's title, for the dialog and the message */
   title: string;
-  /** For how many people, when the recipe says how many it feeds; the week is shopped for that many */
-  servings?: number;
+  /** How much was chosen on the page; the week is shopped for and cooked with that */
+  amount?: PlannedAmount;
 } & Pick<React.ComponentProps<typeof Button>, "variant" | "size" | "className">;
 
-export function PlanRecipeButton({ recipeId, title, servings, ...button }: Props) {
+export function PlanRecipeButton({ recipeId, title, amount = {}, ...button }: Props) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
@@ -62,7 +64,7 @@ export function PlanRecipeButton({ recipeId, title, servings, ...button }: Props
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
-        <PickSlot recipeId={recipeId} title={title} servings={servings} onDone={() => setIsOpen(false)} />
+        <PickSlot recipeId={recipeId} title={title} amount={amount} onDone={() => setIsOpen(false)} />
       </DialogContent>
     </Dialog>
   );
@@ -76,13 +78,16 @@ function nextMeal(hour: number): (typeof MEALS)[number] {
 function PickSlot({
   recipeId,
   title,
-  servings,
+  amount,
   onDone,
-}: Pick<Props, "recipeId" | "title" | "servings"> & { onDone: () => void }) {
-  const what = servings ? `${title}, за ${peopleLabel(servings)}` : title;
+}: Required<Pick<Props, "recipeId" | "title" | "amount">> & { onDone: () => void }) {
+  // 1× goes without saying
+  const label = amount.scale === 1 ? null : plannedLabel(amount);
+  const what = label ? `${title}, ${label}` : title;
+  const isOffline = useIsOffline();
   const plan = useQuery(api.mealPlans.getWeek, {});
-  const addMeal = useMutation(api.mealPlans.add);
-  const removeMeal = useMutation(api.mealPlans.remove);
+  const addMeal = useOnlineMutation(api.mealPlans.add);
+  const removeMeal = useOnlineMutation(api.mealPlans.remove);
 
   // Today first, then the days ahead
   const [days] = useState(() => {
@@ -96,21 +101,22 @@ function PickSlot({
 
   const [submit, isSaving] = useSingleFlight(async () => {
     try {
-      const id = await addMeal({ date: day, mealType: meal, recipeId, servings });
+      const id = await addMeal({ date: day, mealType: meal, recipeId, ...amount });
       onDone();
       toast.success(`В плана: ${dayLabel(day).toLowerCase()}, ${mealTypeLabel(meal).toLowerCase()}`, {
         description: what,
         action: {
           label: "Отмени",
-          onClick: once(() => removeMeal({ id }).catch(() => toast.error("Не успях да го махна от плана."))),
+          onClick: once(() => 
+            removeMeal({ id }).catch((error) =>
+              toast.error("Не успях да го махна от плана", { description: errorText(error) })
+            )
+          ),
         },
       });
     } catch (error) {
       toast.error("Не успях да сложа рецептата в плана", {
-        description:
-          error instanceof ConvexError && typeof error.data === "string"
-            ? error.data
-            : "Провери връзката си и опитай пак.",
+        description: errorText(error),
       });
     }
   });
@@ -139,8 +145,9 @@ function PickSlot({
         {there.length > 0 &&
           `Там вече има: ${there.map((entry) => entry.recipeTitle ?? "недостъпна рецепта").join(", ")}.`}
       </p>
+      <OfflineNotice>Ще я сложиш в плана, щом се върне.</OfflineNotice>
       <DialogFooter>
-        <Button size="lg" className="max-md:h-11" onClick={() => void submit()} disabled={isSaving}>
+        <Button size="lg" onClick={() => void submit()} disabled={isSaving || isOffline}>
           {isSaving && <Loader2 className="animate-spin" />}
           Сложи
         </Button>

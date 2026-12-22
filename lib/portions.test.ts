@@ -1,5 +1,16 @@
 import { describe, expect, test } from "vitest";
-import { plannedCookHref, plannedRecipeHref, readScale, scaleLabel, validScale, writeScale } from "./portions";
+import {
+  nextPlanned,
+  plannedAmount,
+  plannedCookHref,
+  plannedLabel,
+  plannedRecipeHref,
+  readScale,
+  recipeHref,
+  scaleLabel,
+  validScale,
+  writeScale,
+} from "./portions";
 
 const read = (query: string, servings?: number) => readScale(new URLSearchParams(query), servings);
 
@@ -55,11 +66,38 @@ test("labels", () => {
 
 test("a planned meal opens with its own amount, never with none", () => {
   const amount = (href: string, servings?: number) => readScale(new URL(href, "https://x.bg").searchParams, servings);
-  expect(plannedCookHref("r1", 6)).toBe("/recipe/r1/cook?people=6");
-  expect(amount(plannedCookHref("r1", 6), 4)).toBe(1.5);
+  expect(plannedCookHref("r1", { servings: 6 })).toBe("/recipe/r1/cook?people=6");
+  expect(amount(plannedCookHref("r1", { servings: 6 }), 4)).toBe(1.5);
+  expect(amount(plannedCookHref("r1", { scale: 2 }))).toBe(2);
   // The recipe's own, with and without a number of people
-  expect(amount(plannedCookHref("r1", undefined), 4)).toBe(1);
-  expect(amount(plannedCookHref("r1", undefined))).toBe(1);
-  expect(plannedRecipeHref("r1", 6)).toBe("/recipe/r1?people=6");
-  expect(plannedRecipeHref("r1", undefined)).toBe("/recipe/r1");
+  expect(amount(plannedCookHref("r1"), 4)).toBe(1);
+  expect(amount(plannedCookHref("r1"))).toBe(1);
+  expect(plannedRecipeHref("r1", { servings: 6 })).toBe("/recipe/r1?people=6");
+  expect(plannedRecipeHref("r1", { scale: 0.5 })).toBe("/recipe/r1?scale=0.5");
+  expect(plannedRecipeHref("r1")).toBe("/recipe/r1");
+});
+
+test("what was planned follows the recipe when it starts or stops saying how many it feeds", () => {
+  expect(plannedAmount({ servings: 7 }, 4)).toEqual({ servings: 7 });
+  expect(plannedAmount({ scale: 2 }, 4)).toEqual({ servings: 8 });
+  expect(plannedAmount({}, 4)).toEqual({});
+  expect(plannedAmount({ scale: 2 }, undefined)).toEqual({ scale: 2 });
+  expect(plannedAmount({ servings: 7 }, undefined)).toEqual({});
+  expect(plannedAmount({ scale: 1 }, undefined)).toEqual({});
+  expect([{ servings: 1 }, { scale: 0.5 }, {}].map(plannedLabel)).toEqual(["за 1 човек", "½×", null]);
+});
+
+test("a recipe planned twice counts for the next time, across the end of the week", () => {
+  const meal = (recipeId: string, date: string) => ({ recipeId, date });
+  const week = [meal("a", "Monday"), meal("a", "Thursday"), meal("b", "Tuesday")];
+  expect(nextPlanned(week, "a", "Tuesday")?.date).toBe("Thursday");
+  expect(nextPlanned(week, "a", "Thursday")?.date).toBe("Thursday");
+  expect(nextPlanned(week, "a", "Friday")?.date).toBe("Monday");
+  expect(nextPlanned(week, "c", "Friday")).toBeUndefined();
+});
+
+test("the recipe page's address carries only an amount that isn't its own", () => {
+  expect(recipeHref("r1", 1, 4)).toBe("/recipe/r1");
+  expect(recipeHref("r1", 1.5, 4)).toBe("/recipe/r1?people=6");
+  expect(recipeHref("r1", 2, undefined)).toBe("/recipe/r1?scale=2");
 });

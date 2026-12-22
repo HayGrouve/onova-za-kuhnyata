@@ -1,8 +1,10 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
+import { sayOffline, useIsOffline, useOnlineMutation } from "@/hooks/use-online";
+import { useListChanges } from "@/hooks/use-shopping-list";
 import { useSigningIn } from "@/hooks/use-signing-in";
-import { useQuery, useMutation, Authenticated, Unauthenticated } from "convex/react";
+import { useQuery, Authenticated, Unauthenticated } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { PlanRecipeButton } from "@/components/meal-planner/PlanRecipeButton";
 import { api } from "../../../convex/_generated/api";
@@ -41,10 +43,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { RecipePhoto } from "@/components/RecipeCard";
 import { PortionControl, UnitsControl } from "@/components/portion-control";
 import { formatIngredients } from "@/lib/quantities";
-import { peopleFor, peopleLabel, readScale, writeScale } from "@/lib/portions";
+import { peopleFor, peopleLabel, readScale, recipeHref, writeScale } from "@/lib/portions";
 import { cleanSourceUrl, sourceHost } from "@/lib/source-url";
 import { errorText } from "@/lib/error-text";
 import { useUnitSystem } from "@/hooks/use-unit-system";
@@ -70,13 +73,12 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
   // Until sign-in finishes, your own private recipe looks missing
   const recipe = live === undefined || (live === null && signingIn) ? (initial ?? undefined) : live;
 
-  const deleteRecipe = useMutation(api.recipes.remove);
-  const toggleFavorite = useMutation(api.recipes.toggleFavorite);
-  const addBatchToShoppingList = useMutation(api.shoppingList.addBatch);
-  const removeBatchFromShoppingList = useMutation(api.shoppingList.removeBatch);
+  const deleteRecipe = useOnlineMutation(api.recipes.remove);
+  const toggleFavorite = useOnlineMutation(api.recipes.toggleFavorite);
+  const shoppingList = useListChanges();
+  const isOffline = useIsOffline();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [adding, setAdding] = useState(false);
   const [unitSystem, setUnitSystem] = useUnitSystem();
 
   // The amount lives in the URL (?people=6 or ?scale=2), so it can be shared
@@ -149,29 +151,15 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
     }
   };
 
-  const undoAdd = async (ids: Id<"shoppingList">[]) => {
-    try {
-      await removeBatchFromShoppingList({ ids });
-    } catch (error) {
-      toast.error("Не успях да ги махна от списъка", { description: errorText(error) });
-    }
-  };
-
-  const handleAddToCart = async () => {
-    setAdding(true);
-    try {
-      const ids = await addBatchToShoppingList({
-        ingredients,
-        recipeId: recipe._id,
-      });
-      toast.success(`Добавих ${pluralize(ingredients.length, "съставка", "съставки")} в списъка за пазаруване`, {
-        action: ids?.length ? { label: "Отмени", onClick: () => void undoAdd(ids) } : undefined,
-      });
-    } catch (error) {
-      toast.error("Не успях да добавя в списъка за пазаруване", { description: errorText(error) });
-    } finally {
-      setAdding(false);
-    }
+  // Stored on the device first, so it works without a connection too
+  const handleAddToCart = () => {
+    const added = shoppingList.add(
+      ingredients.map((ingredient) => ({ ingredient, recipeId: recipe._id, recipeTitle: recipe.title }))
+    );
+    toast.success(`Добавих ${pluralize(ingredients.length, "съставка", "съставки")} в списъка за пазаруване`, {
+      description: isOffline ? "Другите ти устройства ще ги видят, щом има връзка." : undefined,
+      action: { label: "Отмени", onClick: () => shoppingList.remove(added) },
+    });
   };
 
   const goBack = () => {
@@ -181,8 +169,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
   };
 
   const handleShare = async () => {
-    const amount = writeScale(new URLSearchParams(), scale, servings).toString();
-    const url = `${window.location.origin}/recipe/${recipe._id}${amount ? `?${amount}` : ""}`;
+    const url = `${window.location.origin}${recipeHref(recipe._id, scale, servings)}`;
     const copyLink = async () => {
       try {
         await navigator.clipboard.writeText(url);
@@ -227,18 +214,18 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
         </h1>
         {recipe.description && <ClampedText text={recipe.description} />}
         {recipe.authorName && (
-          <p className="mt-4 text-sm">
+          <p className="mt-4 text-sm touch:mt-1">
             от{" "}
             <Link
               href={`/profile/${recipe.userId}`}
-              className="font-medium underline-offset-4 hover:underline"
+              className="inline-flex items-center font-medium underline-offset-4 hover:underline touch:min-h-11 touch:min-w-11"
             >
               {recipe.authorName}
             </Link>
           </p>
         )}
         {source && (
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1 text-sm text-muted-foreground touch:mt-0">
             Рецептата е от{" "}
             <a
               href={source}
@@ -250,6 +237,12 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
             </a>
           </p>
         )}
+
+        <Authenticated>
+          <OfflineNotice className="mt-6 max-w-xl print:hidden">
+            Можеш да добавиш съставките в списъка. За останалото трябва интернет.
+          </OfflineNotice>
+        </Authenticated>
 
         {/* Phones: cooking gets its own line, the rest fit on the next */}
         <div className="mt-8 flex flex-wrap items-center gap-x-1.5 gap-y-2 sm:gap-2 print:hidden">
@@ -265,17 +258,16 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
               size="lg"
               variant="outline"
               onClick={handleAddToCart}
-              disabled={adding}
               className={ACTION}
               aria-label="Добави в списъка за пазаруване"
             >
-              {adding ? <Loader2 className="animate-spin" /> : <ShoppingBasket />}
+              <ShoppingBasket />
               В списъка
             </Button>
             <PlanRecipeButton
               recipeId={recipe._id}
               title={recipe.title}
-              servings={servings ? peopleFor(servings, scale) : undefined}
+              amount={servings ? { servings: peopleFor(servings, scale) } : { scale }}
               size="lg"
               className={ACTION}
             />
@@ -304,19 +296,19 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {recipe.isPublic && (
-                  <DropdownMenuItem className="min-h-11" onSelect={() => void handleShare()}>
+                  <DropdownMenuItem onSelect={() => void handleShare()}>
                     <Share2 />
                     Сподели
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem asChild className="min-h-11">
+                <DropdownMenuItem asChild>
                   <Link href={`/create?edit=${recipeId}`}>
                     <Pencil />
                     Редактирай
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" className="min-h-11" onSelect={() => setShowDeleteDialog(true)}>
+                <DropdownMenuItem variant="destructive" onSelect={() => (isOffline ? sayOffline() : setShowDeleteDialog(true))}>
                   <Trash2 />
                   Изтрий рецептата
                 </DropdownMenuItem>
@@ -398,7 +390,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
                 <Link
                   key={tag}
                   href={`/?tags=${encodeURIComponent(tag)}`}
-                  className="rounded-full bg-muted px-3 py-1 hover:text-foreground"
+                  className="inline-flex items-center rounded-full bg-muted px-3 py-1 hover:text-foreground touch:min-h-11 touch:px-4"
                 >
                   {tagLabel(tag)}
                 </Link>
@@ -470,7 +462,7 @@ function ClampedText({ text }: { text: string }) {
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="mt-1 text-sm font-medium text-primary hover:underline print:hidden"
+          className="mt-1 text-left text-sm font-medium text-primary hover:underline touch:mt-0 touch:min-h-11 touch:min-w-11 print:hidden"
         >
           {expanded ? "По-малко" : "Още"}
         </button>

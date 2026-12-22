@@ -1,19 +1,20 @@
 "use client";
 
 import { useState, useRef, useEffect, Suspense } from "react";
-import { useConvex, useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLeaveGuard } from "@/hooks/use-leave-guard";
+import { logFailure, useOnlineMutation } from "@/hooks/use-online";
+import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Id } from "../../convex/_generated/dataModel";
 import { Switch } from "@/components/ui/switch";
-import { Badge } from "@/components/ui/badge";
+import { RemovableBadge } from "@/components/ui/badge";
 import {
-  X,
   Upload,
   Trash2,
   CheckCircle2,
@@ -297,7 +298,7 @@ function ExtrasFields({ form }: SectionFormProps) {
                   </Button>
                 </FormControl>
               </PopoverTrigger>
-              <PopoverContent className="w-(--radix-popover-trigger-width) p-0">
+              <PopoverContent aria-label="Етикети" className="w-(--radix-popover-trigger-width) p-0">
                 <Command>
                   <CommandInput placeholder="Търси етикет…" />
                   <CommandList>
@@ -332,24 +333,15 @@ function ExtrasFields({ form }: SectionFormProps) {
                 </Command>
               </PopoverContent>
             </Popover>
-            <div className="flex flex-wrap gap-2 mt-2">
+            <div className="flex flex-wrap gap-2 mt-2 touch:gap-y-4 touch:py-2">
               {field.value?.map((tag) => (
-                <Badge key={tag} variant="secondary">
+                <RemovableBadge
+                  key={tag}
+                  removeLabel={`Махни етикета ${tagLabel(tag)}`}
+                  onRemove={() => field.onChange(field.value?.filter((t) => t !== tag))}
+                >
                   {tagLabel(tag)}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="-mr-1 ml-0.5 h-5 w-5 rounded-full p-0 hover:bg-foreground/10"
-                    aria-label={`Махни етикета ${tagLabel(tag)}`}
-                    onClick={() => {
-                      const newTags = field.value?.filter((t) => t !== tag);
-                      field.onChange(newTags);
-                    }}
-                  >
-                    <X className="h-3 w-3" />
-                  </Button>
-                </Badge>
+                </RemovableBadge>
               ))}
             </div>
             <FormMessage />
@@ -437,7 +429,7 @@ function SectionNav({
             <button
               type="button"
               onClick={() => onJump(section.id)}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-left hover:bg-muted"
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted touch:min-h-11"
             >
               <StatusBadge index={i} status={section.status} />
               <span
@@ -462,10 +454,9 @@ function CreateRecipeContent() {
   const searchParams = useSearchParams();
   const editId = searchParams.get("edit") as Id<"recipes"> | null;
 
-  const generateUploadUrl = useMutation(api.recipes.generateUploadUrl);
-  const createRecipe = useMutation(api.recipes.create);
-  const convex = useConvex();
-  const updateRecipe = useMutation(api.recipes.update);
+  const generateUploadUrl = useOnlineMutation(api.recipes.generateUploadUrl, "repeat");
+  const createRecipe = useOnlineMutation(api.recipes.create, "wait");
+  const updateRecipe = useOnlineMutation(api.recipes.update, "wait");
   const existingRecipe = useQuery(
     api.recipes.get,
     editId ? { id: editId } : "skip"
@@ -623,17 +614,10 @@ function CreateRecipeContent() {
   const onSubmit = async (data: RecipeFormValues) => {
     // Same-tick double clicks get past the isSubmitting state; this ref doesn't
     if (submitting.current) return;
-    // Convex queues mutations while offline, which would leave "Saving…" hanging
-    // The browser can think it's online while the connection to the server
-    // has dropped, so check that too
-    if (!navigator.onLine || !convex.connectionState().isWebSocketConnected) {
-      showAlert("Нямаш връзка", "Свържи се отново, за да запазиш. Промените ти са тук.");
-      return;
-    }
     submitting.current = true;
-    // A save that's queued behind a dead connection would otherwise sit on
-    // "Saving…" with no explanation. It isn't cancelled (it may still go
-    // through), so retrying can't create a duplicate.
+    // Without a connection the save fails straight away and everything stays in
+    // the form. One that drops later is waited for: the save may have gone
+    // through, and saving an edit again would look like somebody else's change.
     const slowSave = setTimeout(() => {
       toast.info("Още запазвам…", {
         description: "Отнема повече от обикновено. Провери връзката. Промените ти са тук.",
@@ -691,7 +675,7 @@ function CreateRecipeContent() {
     } catch (error) {
       clearTimeout(slowSave);
       submitting.current = false;
-      console.error("Failed to save recipe:", error);
+      logFailure("Failed to save recipe:", error);
       showAlert(
         "Не успях да запазя рецептата",
         errorText(error, "Провери връзката и опитай пак. Промените ти са тук.")
@@ -854,28 +838,32 @@ function CreateRecipeContent() {
               <ExtrasFields form={form} />
             </FormSection>
 
-            <div data-sticky-actions className="sticky bottom-16 md:bottom-0 z-10 -mx-4 px-4 py-3 border-t bg-background/95 backdrop-blur flex items-center justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                className="max-md:h-11"
-                onClick={() => (hasUnsavedChanges ? askToLeave(leave) : leave())}
-                disabled={isSubmitting}
-              >
-                Отказ
-              </Button>
-              <Button type="submit" disabled={isSubmitting || preparingImage} className="min-w-32 max-md:h-11">
-                {isSubmitting ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4 mr-2" />
-                )}
-                {isSubmitting
-                  ? "Запазвам…"
-                  : editId
-                    ? "Запази промените"
-                    : "Запази рецептата"}
-              </Button>
+            <div data-sticky-actions className="sticky bottom-16 z-10 -mx-4 border-t bg-background/95 px-4 py-3 backdrop-blur md:bottom-0">
+              <OfflineNotice className="mb-3">
+                {isSubmitting ? "Ще запазя, щом се върне." : "Пиши спокойно, ще запазиш, щом се върне."} Всичко е тук.
+              </OfflineNotice>
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => (hasUnsavedChanges ? askToLeave(leave) : leave())}
+                  disabled={isSubmitting}
+                >
+                  Отказ
+                </Button>
+                <Button type="submit" disabled={isSubmitting || preparingImage} className="min-w-32">
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 mr-2" />
+                  )}
+                  {isSubmitting
+                    ? "Запазвам…"
+                    : editId
+                      ? "Запази промените"
+                      : "Запази рецептата"}
+                </Button>
+              </div>
             </div>
           </form>
         </Form>
@@ -892,7 +880,7 @@ function CreateRecipeContent() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Продължи</AlertDialogCancel>
+            <AlertDialogCancel>Остани</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => discardRef.current()}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"

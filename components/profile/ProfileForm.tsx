@@ -5,13 +5,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useUser } from "@clerk/nextjs";
-import { useMutation } from "convex/react";
-import { ConvexError } from "convex/values";
 import { Camera, Loader2, Save, Trash2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
+import { logFailure, useOnlineMutation } from "@/hooks/use-online";
 import { useSingleFlight } from "@/hooks/use-single-flight";
+import { errorText } from "@/lib/error-text";
 import { compressImage } from "@/lib/image-utils";
 import { uploadImage } from "@/lib/upload-image";
 import { ChefPhoto } from "@/components/profile/ChefPhoto";
@@ -28,8 +28,8 @@ type PhotoChange = { file: File; preview: string } | "none" | "account" | null;
 export function ProfileForm({ user, accountUrl }: { user: Doc<"users">; accountUrl: string }) {
   const router = useRouter();
   const { user: account } = useUser();
-  const updateUser = useMutation(api.users.update);
-  const generateUploadUrl = useMutation(api.recipes.generateUploadUrl);
+  const updateUser = useOnlineMutation(api.users.update);
+  const generateUploadUrl = useOnlineMutation(api.recipes.generateUploadUrl, "repeat");
 
   const [bio, setBio] = useState(user.bio ?? "");
   const [photo, setPhoto] = useState<PhotoChange>(null);
@@ -67,12 +67,9 @@ export function ProfileForm({ user, accountUrl }: { user: Doc<"users">; accountU
       await updateUser({ bio, avatar });
       router.push(`/profile/${user.userId}`);
     } catch (error) {
-      console.error("Failed to update profile:", error);
+      logFailure("Failed to update profile:", error);
       toast.error("Не успях да запазя страницата ти", {
-        description:
-          error instanceof ConvexError && typeof error.data === "string"
-            ? error.data
-            : "Провери връзката си и опитай пак. Промените ти са още тук.",
+        description: errorText(error, "Провери връзката си и опитай пак. Промените ти са още тук."),
       });
     }
   });
@@ -100,16 +97,16 @@ export function ProfileForm({ user, accountUrl }: { user: Doc<"users">; accountU
               e.target.value = "";
             }}
           />
-          <Button type="button" variant="outline" className="max-md:h-11" onClick={() => fileInput.current?.click()}>
+          <Button type="button" variant="outline" onClick={() => fileInput.current?.click()}>
             <Camera /> {shown ? "Смени снимката" : "Качи снимка"}
           </Button>
           {canUseAccountPhoto && (
-            <Button type="button" variant="outline" className="max-md:h-11" onClick={() => setPhoto("account")}>
+            <Button type="button" variant="outline" onClick={() => setPhoto("account")}>
               <UserRound /> Върни тази от Акаунт
             </Button>
           )}
           {shown && (
-            <Button type="button" variant="ghost" className="max-md:h-11" onClick={() => setPhoto("none")}>
+            <Button type="button" variant="ghost" onClick={() => setPhoto("none")}>
               <Trash2 /> Махни снимката
             </Button>
           )}
@@ -118,9 +115,9 @@ export function ProfileForm({ user, accountUrl }: { user: Doc<"users">; accountU
 
       <div className="space-y-2">
         <Label htmlFor="name">Име</Label>
-        <Input id="name" value={user.name} disabled className="bg-muted max-md:h-11" />
+        <Input id="name" value={user.name} disabled className="bg-muted" />
         <p className="text-xs text-muted-foreground">
-          <a href={accountUrl} className="underline underline-offset-4 hover:text-foreground">
+          <a href={accountUrl} className="inline-flex items-center underline underline-offset-4 hover:text-foreground touch:min-h-11">
             Името си сменяш в Акаунт.
           </a>
         </p>
@@ -138,7 +135,7 @@ export function ProfileForm({ user, accountUrl }: { user: Doc<"users">; accountU
         />
       </div>
 
-      <Button type="submit" disabled={isSaving} className="w-full max-md:h-11">
+      <Button type="submit" disabled={isSaving} className="w-full">
         {isSaving ? <Loader2 className="animate-spin" /> : <Save />}
         {isSaving ? "Запазвам…" : "Запази"}
       </Button>
