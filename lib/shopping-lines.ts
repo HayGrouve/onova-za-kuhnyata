@@ -46,12 +46,18 @@ const HARMLESS = stems(`
 const NOTES = stems("обелен белен цял цели peeled chopped minced sliced diced grated crushed");
 /** Kept by `ingredientWords` only when nothing else names the product, but juice isn't the fruit. */
 const PARTS_OF_IT = stems("juice zest");
-/** Harmless words that aren't next to these: iced tea, stock cubes, chocolate chips, gelatine sheets. */
+/** Harmless words that aren't next to these: iced tea, stock cubes, strained yoghurt, whipped cream. */
 const KINDS_OF: [string, Set<string>][] = [
   ["студен", stems("чай кафе")],
   ["кубче", stems("бульон")],
   ["капка", stems("шоколад")],
   ["лист", stems("желатин")],
+  ["отцеден", new Set([...stems("извара йогурт"), ...foldText("кисело мляко")])],
+  ["разбит", stems("сметана")],
+  ["мек", stems("сирене")],
+  ["разтопен", stems("сирене")],
+  ["зрял", stems("сирене кашкавал")],
+  ["пресован", stems("мая")],
   ["cold", stems("tea coffee")],
 ].map(([word, products]) => [foldWord(word as string), products as Set<string>]);
 const FRESH = stems("пресен fresh");
@@ -68,12 +74,17 @@ const GRADE =
 const LEFTOVERS = stems("меко мек мека натрошен отделно допълнително lbs");
 const SIZES = stems("едър ситен дребен тънък дебел");
 
-/** "за поръсване" says how it's used; "сос за паста" says which one to buy. */
+/**
+ * "за поръсване" says what you do with it; "сос за паста", "сирене за мазане"
+ * and "сметана за готвене" say which one to buy.
+ */
 const USES = stems(`
-  поръсване украса украсяване сервиране поднасяне намазване мазане пържене запържване гарниране
-  гарнитура тава тавата тесто плънка глазура заливка марината панировка паниране готвене варене
-  форма формата вкус аромат
+  поръсване украса украсяване сервиране поднасяне пържене запържване гарниране гарнитура
+  тава тавата тесто плънка заливка марината панировка паниране форма формата вкус аромат
 `);
+
+const SPREADING = stems("намазване");
+const SPREADS = stems("масло олио зехтин мас яйце жълтък");
 
 function normal(line: string) {
   return line.toLowerCase().replace(/\s+/g, " ").trim();
@@ -110,6 +121,8 @@ export function productKey(line: string): string {
   for (const [, how, what] of text.matchAll(/(?<!\p{L})(в|във|без|за)\s+(\p{L}[\p{L}\s]*)/gu)) {
     const aside = foldText(what);
     if (how === "за" && aside.some((word) => USES.has(word))) continue;
+    // You butter a tin; "сирене за намазване" is a spread
+    if (how === "за" && aside.some((word) => SPREADING.has(word)) && named.some((w) => SPREADS.has(w))) continue;
     if (aside.length) words.add(`${how === "във" ? "в" : how}:${aside.join(" ")}`);
   }
   // "мляко 3,6%", "брашно тип 500"

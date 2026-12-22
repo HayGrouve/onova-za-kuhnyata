@@ -55,6 +55,8 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
+import { useIsOffline } from "@/hooks/use-shopping-list";
+import { NoConnection } from "@/components/offline/NoConnection";
 import { cn } from "@/lib/utils";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
 import { peopleLabel } from "@/lib/portions";
@@ -148,7 +150,8 @@ function DraggableMeal({
           </span>
         ) : (
           <Link
-            href={`/recipe/${meal.recipeId}`}
+            // For as many people as it's planned for (lib/portions.ts reads it)
+            href={`/recipe/${meal.recipeId}${meal.servings ? `?people=${meal.servings}` : ""}`}
             className="group/link flex min-h-11 min-w-0 flex-1 flex-col justify-center text-sm leading-tight md:min-h-9"
           >
             <span className="line-clamp-2 font-medium group-hover/link:underline">{meal.recipeTitle}</span>
@@ -316,6 +319,7 @@ export default function MealPlannerPage() {
   const [isShopOpen, setIsShopOpen] = useState(false);
 
   const isDesktop = useIsDesktop();
+  const isOffline = useIsOffline();
   const [mobileDay, setMobileDay] = useState(todayName);
   const today = todayName();
 
@@ -500,7 +504,7 @@ export default function MealPlannerPage() {
         <h1 className="font-display text-3xl font-bold tracking-tight md:text-4xl">План за седмицата</h1>
 
         <div className="flex items-center gap-2 max-sm:w-full">
-          <Button variant="outline" className="max-md:h-11" onClick={handleAutoGenerate} disabled={isGenerating}>
+          <Button variant="outline" className="max-md:h-11" onClick={handleAutoGenerate} disabled={isGenerating || isOffline}>
             {isGenerating ? <Loader2 className="animate-spin" /> : <Sparkles className="text-primary" />}
             {isGenerating ? (
               "Пълня…"
@@ -510,7 +514,7 @@ export default function MealPlannerPage() {
               </span>
             )}
           </Button>
-          <Button className="max-md:h-11 max-sm:flex-1" onClick={() => setIsShopOpen(true)}>
+          <Button className="max-md:h-11 max-sm:flex-1" onClick={() => setIsShopOpen(true)} disabled={isOffline}>
             <ShoppingCart />
             <span>
               Пазарувай<span className="max-sm:sr-only"> за седмицата</span>
@@ -537,7 +541,11 @@ export default function MealPlannerPage() {
         </div>
       </div>
 
-      {mealPlans === undefined ? (
+      {mealPlans === undefined && isOffline ? (
+        <NoConnection>
+          Планът се отваря само с интернет. <Link href="/shopping-list">Списъкът за пазаруване</Link> работи и без.
+        </NoConnection>
+      ) : mealPlans === undefined ? (
         <div className="space-y-2">
           {[...Array(7)].map((_, i) => (
             <Skeleton key={i} className="h-16 w-full" />

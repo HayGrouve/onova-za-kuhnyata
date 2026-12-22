@@ -100,16 +100,16 @@ export function ProfileForm({ user, accountUrl }: { user: Doc<"users">; accountU
               e.target.value = "";
             }}
           />
-          <Button type="button" variant="outline" onClick={() => fileInput.current?.click()}>
+          <Button type="button" variant="outline" className="max-md:h-11" onClick={() => fileInput.current?.click()}>
             <Camera /> {shown ? "Смени снимката" : "Качи снимка"}
           </Button>
           {canUseAccountPhoto && (
-            <Button type="button" variant="outline" onClick={() => setPhoto("account")}>
+            <Button type="button" variant="outline" className="max-md:h-11" onClick={() => setPhoto("account")}>
               <UserRound /> Върни тази от Акаунт
             </Button>
           )}
           {shown && (
-            <Button type="button" variant="ghost" onClick={() => setPhoto("none")}>
+            <Button type="button" variant="ghost" className="max-md:h-11" onClick={() => setPhoto("none")}>
               <Trash2 /> Махни снимката
             </Button>
           )}
@@ -118,7 +118,7 @@ export function ProfileForm({ user, accountUrl }: { user: Doc<"users">; accountU
 
       <div className="space-y-2">
         <Label htmlFor="name">Име</Label>
-        <Input id="name" value={user.name} disabled className="bg-muted" />
+        <Input id="name" value={user.name} disabled className="bg-muted max-md:h-11" />
         <p className="text-xs text-muted-foreground">
           <a href={accountUrl} className="underline underline-offset-4 hover:text-foreground">
             Името си сменяш в Акаунт.
@@ -138,7 +138,7 @@ export function ProfileForm({ user, accountUrl }: { user: Doc<"users">; accountU
         />
       </div>
 
-      <Button type="submit" disabled={isSaving} className="w-full">
+      <Button type="submit" disabled={isSaving} className="w-full max-md:h-11">
         {isSaving ? <Loader2 className="animate-spin" /> : <Save />}
         {isSaving ? "Запазвам…" : "Запази"}
       </Button>

@@ -49,6 +49,6 @@ Every Gemini call counts against three limits in `convex/rateLimit.ts`:
 
 - Every change to the list is stored on the device first (`lib/offline-list.ts`) and sent when there is a connection (`lib/offline-sender.ts`, `shoppingList.sync`). Sending the same change twice does nothing the second time. When two devices tick the same thing, the later tick wins.
 - A deleted item stays deleted: `removedItems` remembers its device id for 30 days, so a phone that repeats an old change doesn't bring it back. It also remembers what was bought for the plan, so shopping for the week again doesn't ask for it before its meal has passed.
-- A change the server keeps failing on doesn't hold up the others. After four tries it is dropped, with a message. While the server itself is out of reach nothing is dropped.
+- A change the server keeps failing on doesn't hold up the others. After four tries it is dropped, with a message, but only if the server refused what is in it or took another change in the meantime. When everything fails, everything waits, and the list says so.
 - `public/sw.js` keeps one page, `/shopping-list`, which has no personal data in its HTML, and the files it needs. It never touches Clerk, Convex or any other page's content. It is registered only in production builds, with the build in its address, so every deployment replaces it.
 - Signing out or switching accounts erases the saved list from the device.

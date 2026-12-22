@@ -154,6 +154,10 @@ test("a repeated user.deleted delivery is ignored", async () => {
 
 test("the export holds your recipes with photo links, favourites, list and plans", async () => {
   const { t, me } = await setup();
+  await t.run(async (ctx) => {
+    const user = await ctx.db.query("users").withIndex("by_userId", (q) => q.eq("userId", ME.subject)).first();
+    await ctx.db.patch(user!._id, { bio: "Готвя в неделя" });
+  });
   const data = await t.withIdentity(ME).query(api.accountDeletion.exportMyData, {});
 
   expect(data.recipes).toHaveLength(12);
@@ -161,10 +165,12 @@ test("the export holds your recipes with photo links, favourites, list and plans
   expect(data.recipes[0].imageUrl).toMatch(/^https?:\/\//);
   expect(data.favorites).toEqual([{ recipeId: me.recipeIds[0], title: "Рецепта 0" }]);
   expect(data.shoppingList).toEqual([
-    { ingredient: "2 лимона", isChecked: false, category: null, recipeId: me.recipeIds[0] },
+    { ingredient: "2 лимона", isChecked: false, category: null, recipeId: me.recipeIds[0], planDate: null },
   ]);
+  expect(data.removedItems).toMatchObject([{ clientId: "x", ingredient: null, planDate: null }]);
+  expect(data.profile).toMatchObject({ bio: "Готвя в неделя" });
   expect(data.mealPlans).toEqual([
-    { date: "Monday", mealType: "dinner", recipeId: me.recipeIds[0], title: "Рецепта 0" },
+    { date: "Monday", mealType: "dinner", recipeId: me.recipeIds[0], title: "Рецепта 0", servings: null },
   ]);
   await expect(t.query(api.accountDeletion.exportMyData, {})).rejects.toThrow();
 });

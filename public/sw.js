@@ -42,6 +42,11 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith(STATIC)) {
     // Named after their content, so a saved copy is never out of date
     event.respondWith(fromOurCaches(request).then((saved) => saved || fetch(request)));
+  } else if (request.headers.get("RSC")) {
+    // Next asking for the next page's data. Without a connection an empty answer
+    // makes it open the page the ordinary way, so our "Няма връзка" is shown; a
+    // failed request does the same, but as an error in the console.
+    event.respondWith(fetch(request).catch(() => new Response(null, { status: 204 })));
   } else if (request.mode === "navigate" && !/^\/sign-(in|up)/.test(url.pathname)) {
     // Old browsers without preload: step in only when there is surely no network
     if (!preload && navigator.onLine) return;

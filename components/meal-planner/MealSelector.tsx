@@ -12,7 +12,7 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet";
-import { dayLabel, mealTypeLabel } from "@/lib/labels";
+import { dayLabel, formatMinutes, mealTypeLabel } from "@/lib/labels";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -20,6 +20,8 @@ import { Label } from "@/components/ui/label";
 import { Search, Loader2, Clock, Heart } from "lucide-react";
 import { RecipePhoto } from "@/components/RecipeCard";
 
+import { NoConnection } from "@/components/offline/NoConnection";
+import { useIsOffline } from "@/hooks/use-shopping-list";
 import { useDebounce } from "@/hooks/use-debounce";
 
 export function MealSelector({
@@ -35,6 +37,7 @@ export function MealSelector({
   currentDate: string | null;
   currentMealType: string | null;
 }) {
+  const isOffline = useIsOffline();
   const [searchQuery, setSearchQuery] = useState("");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
 
@@ -95,7 +98,9 @@ export function MealSelector({
         </div>
 
         <div className="flex-1 overflow-y-auto overscroll-contain px-6 pb-6">
-          {isSearching ? (
+          {isSearching && isOffline ? (
+            <NoConnection>Опитай пак, когато имаш интернет.</NoConnection>
+          ) : isSearching ? (
             <div className="flex justify-center py-8">
               <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               <span className="sr-only">Зареждам рецептите…</span>
@@ -128,7 +133,7 @@ export function MealSelector({
                       {recipe.cookingTime && (
                         <span className="flex items-center gap-1">
                           <Clock className="h-3 w-3" />
-                          {recipe.cookingTime}&nbsp;мин
+                          {formatMinutes(recipe.cookingTime)}
                         </span>
                       )}
                       {recipe.isFavorite && (
