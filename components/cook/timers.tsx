@@ -24,13 +24,14 @@ function TimerCard({ timer, now, recipeId }: { timer: CookTimer; now: number; re
       role="status"
       aria-live={done ? "assertive" : "off"}
       className={cn(
-        "flex w-76 shrink-0 items-center gap-2 rounded-lg border bg-card py-1.5 pl-3 pr-1 shadow-sm",
-        done && "border-primary bg-primary text-primary-foreground ring-4 ring-primary/30 motion-safe:animate-pulse"
+        "flex w-full items-center rounded-lg border bg-card py-1 pl-3 pr-1 shadow-sm sm:w-84",
+        // Only the bell moves: fading the card would take the words with it
+        done && "border-primary bg-primary text-primary-foreground ring-3 ring-primary/30"
       )}
     >
-      {done ? <BellRing className="h-4 w-4 shrink-0" /> : <TimerIcon className="h-4 w-4 shrink-0 text-muted-foreground" />}
-      <div className="min-w-0 flex-1">
-        <p className={cn("truncate text-xs", done ? "text-primary-foreground/90" : "text-muted-foreground")}>
+      {done ? <BellRing className="h-4 w-4 shrink-0 motion-safe:animate-bounce" /> : <TimerIcon className="h-4 w-4 shrink-0 text-muted-foreground" />}
+      <div className="ml-2 min-w-0 flex-1">
+        <p className={cn("truncate text-xs", !done && "text-muted-foreground")}>
           {timer.recipeId === recipeId ? (
             timer.label
           ) : (
@@ -45,18 +46,18 @@ function TimerCard({ timer, now, recipeId }: { timer: CookTimer; now: number; re
       </div>
       {!done &&
         (paused ? (
-          <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => cookTimers.resume(timer.id)} aria-label={`Продължи ${timer.label}`}>
+          <Button variant="ghost" size="icon" className="size-11" onClick={() => cookTimers.resume(timer.id)} aria-label={`Продължи ${timer.label}`}>
             <Play className="h-4 w-4 fill-current" />
           </Button>
         ) : (
-          <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => cookTimers.pause(timer.id)} aria-label={`Пауза ${timer.label}`}>
+          <Button variant="ghost" size="icon" className="size-11" onClick={() => cookTimers.pause(timer.id)} aria-label={`Пауза ${timer.label}`}>
             <Pause className="h-4 w-4 fill-current" />
           </Button>
         ))}
       <Button
         variant="ghost"
         size="sm"
-        className={cn("h-9 px-2 text-xs", done && "hover:bg-primary-foreground/15 hover:text-primary-foreground")}
+        className={cn("h-11 px-2 text-xs has-[>svg]:px-2", done && "hover:bg-primary-foreground/15 hover:text-primary-foreground")}
         onClick={() => cookTimers.addMinute(timer.id)}
         aria-label={`Още минута за ${timer.label}`}
       >
@@ -65,7 +66,7 @@ function TimerCard({ timer, now, recipeId }: { timer: CookTimer; now: number; re
       <Button
         variant="ghost"
         size="icon"
-        className={cn("h-9 w-9", done && "hover:bg-primary-foreground/15 hover:text-primary-foreground")}
+        className={cn("size-11", done && "hover:bg-primary-foreground/15 hover:text-primary-foreground")}
         onClick={() => cookTimers.dismiss(timer.id)}
         aria-label={`Махни ${timer.label}`}
       >
@@ -75,7 +76,7 @@ function TimerCard({ timer, now, recipeId }: { timer: CookTimer; now: number; re
   );
 }
 
-/** All timers, in a scrollable row. Ones from another recipe lead back to it. */
+/** All timers, one under another on phones. Ones from another recipe lead back to it. */
 export function TimerTray({ recipeId, className }: { recipeId: string; className?: string }) {
   const { timers, now } = useCookTimers();
   if (timers.length === 0) return null;
@@ -126,13 +127,13 @@ export function CookTimerBar() {
         className="flex h-full min-w-0 flex-1 items-center gap-3 px-4 outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
       >
         {done ? (
-          <BellRing className="size-5 shrink-0 motion-safe:animate-pulse" />
+          <BellRing className="size-5 shrink-0 motion-safe:animate-bounce" />
         ) : (
           <TimerIcon className="size-5 shrink-0 text-primary" />
         )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{timer.label}</span>
-          <span className={cn("block truncate text-xs", done ? "text-primary-foreground/90" : "text-muted-foreground")}>
+          <span className={cn("block truncate text-xs", !done && "text-muted-foreground")}>
             {timer.recipeTitle}
             {others > 0 && ` · и още ${others}`}
           </span>

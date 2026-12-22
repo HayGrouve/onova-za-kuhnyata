@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useConvexAuth, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import confetti from "canvas-confetti";
 import { toast } from "sonner";
@@ -27,6 +27,7 @@ import {
   TimerReset,
   X,
 } from "lucide-react";
+import { useSigningIn } from "@/hooks/use-signing-in";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
@@ -225,7 +226,7 @@ function TimerChip({
         state === "idle" && "bg-primary/10 text-primary hover:bg-primary/20",
         state === "running" && "bg-primary text-primary-foreground",
         state === "paused" && "bg-primary/20 text-primary",
-        state === "done" && "motion-safe:animate-pulse bg-primary text-primary-foreground"
+        state === "done" && "bg-primary text-primary-foreground ring-4 ring-primary/30"
       )}
     >
       <Clock className="h-[0.8em] w-[0.8em] shrink-0" />
@@ -258,7 +259,7 @@ function ManualTimerButton({ onStart }: { onStart: (minutes: number) => void }) 
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Добави таймер">
+            <Button variant="ghost" size="icon" className="size-11" aria-label="Добави таймер">
               <TimerReset className="h-5 w-5" />
             </Button>
           </PopoverTrigger>
@@ -274,13 +275,13 @@ function ManualTimerButton({ onStart }: { onStart: (minutes: number) => void }) 
           }}
         >
           <p className="text-sm font-medium">Нов таймер</p>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             {[1, 3, 5, 10, 15, 30].map((m) => (
               <Button
                 key={m}
                 type="button"
                 variant="outline"
-                size="sm"
+                className="h-11"
                 onClick={() => start(m)}
                 aria-label={pluralize(m, "минута", "минути")}
               >
@@ -298,8 +299,9 @@ function ManualTimerButton({ onStart }: { onStart: (minutes: number) => void }) 
               value={minutes}
               onChange={(e) => setMinutes(e.target.value)}
               aria-label="Минути"
+              className="h-11"
             />
-            <Button type="submit">Пусни</Button>
+            <Button type="submit" className="h-11">Пусни</Button>
           </div>
         </form>
       </PopoverContent>
@@ -321,7 +323,7 @@ function VoiceToggle({
       <Tooltip>
         <TooltipTrigger asChild>
           <span tabIndex={0} className="inline-flex">
-            <Toggle disabled aria-label="Гласовото управление не е достъпно" className="h-9 w-9">
+            <Toggle disabled aria-label="Гласовото управление не е достъпно" className="size-11">
               <MicOff className="h-5 w-5" />
             </Toggle>
           </span>
@@ -337,7 +339,7 @@ function VoiceToggle({
           pressed={on}
           onPressedChange={onChange}
           aria-label="Гласово управление"
-          className="h-9 w-9 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+          className="size-11 rounded-full data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
         >
           <Mic className="h-5 w-5" />
         </Toggle>
@@ -579,19 +581,19 @@ function CookSession({ recipe }: { recipe: Recipe }) {
     <div data-cook-mode className="flex h-dvh flex-col bg-background">
       {/* Header */}
       <header className="shrink-0 border-b bg-background">
-        <div className="flex items-center gap-1 px-2 py-2 sm:gap-2 sm:px-4">
-          <Button variant="ghost" size="icon" onClick={exit} aria-label="Излез от готвенето">
+        <div className="flex items-center py-1.5 pl-1 pr-2 sm:gap-2 sm:px-4">
+          <Button variant="ghost" size="icon" className="size-11 shrink-0" onClick={exit} aria-label="Излез от готвенето">
             <X className="h-5 w-5" />
           </Button>
           <div className="min-w-0 flex-1">
             <h1 className="truncate font-semibold leading-tight">{recipe.title}</h1>
-            <div className="flex min-w-0 items-center text-sm text-muted-foreground">
+            <div className="flex min-w-0 items-center text-sm text-muted-foreground max-[374px]:text-xs">
               {finished ? (
                 "Готово"
               ) : (
                 // Jump to any step without a permanent step list on screen
                 <DropdownMenu>
-                  <DropdownMenuTrigger className="-ml-1 flex items-center gap-0.5 rounded px-1 hover:bg-muted hover:text-foreground">
+                  <DropdownMenuTrigger className="-my-2 -ml-1 flex shrink-0 items-center gap-0.5 rounded px-1 py-2 hover:text-foreground">
                     {onOverview ? "Подготовка" : `Стъпка ${step + 1} от ${total}`}
                     <ChevronDown className="h-3.5 w-3.5" />
                   </DropdownMenuTrigger>
@@ -631,7 +633,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
           <ManualTimerButton onStart={startManual} />
           <Button
             variant="outline"
-            size="sm"
+            className="h-11 max-sm:w-11 max-sm:px-0 max-sm:has-[>svg]:px-0"
             onClick={() => setSheetOpen(true)}
             aria-label="Съставки"
           >
@@ -662,7 +664,8 @@ function CookSession({ recipe }: { recipe: Recipe }) {
       {/* Running timers, under the header */}
       <TimerTray
         recipeId={recipe._id}
-        className="flex shrink-0 gap-2 overflow-x-auto border-b bg-muted/30 px-3 py-2"
+        // Two fit on a phone; the third shows its top edge, so it's found
+        className="grid max-h-38 shrink-0 gap-2 overflow-y-auto border-b bg-muted/30 px-3 py-2 sm:flex sm:flex-wrap"
       />
 
       <div className="flex min-h-0 flex-1">
@@ -703,7 +706,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
                 </p>
                 {runningCount > 0 && (
                   <p className="mt-3 text-sm text-muted-foreground">
-                    {runningCount === 1 ? "Един таймер още върви" : `${runningCount} таймера още вървят`}. Следи ги горе.
+                    {runningCount === 1 ? "Един таймер още върви" : `${runningCount} таймера още вървят`}. {runningCount === 1 ? "Следи го горе." : "Следи ги горе."}
                   </p>
                 )}
                 <div className="mt-10 flex w-full max-w-md flex-col gap-3 sm:flex-row">
@@ -776,10 +779,10 @@ function CookSession({ recipe }: { recipe: Recipe }) {
               </div>
             ) : (
               <article key={step}>
-                <p className="mb-4 text-sm font-semibold uppercase tracking-wide text-primary">
+                <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-primary">
                   Стъпка {step + 1}
                   <span className="font-normal text-muted-foreground"> от {total}</span>
-                </p>
+                </h2>
                 <p className="text-2xl leading-[1.6] sm:text-3xl sm:leading-[1.55]">
                   {(() => {
                     let t = -1;
@@ -892,7 +895,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
 
 export function CookMode({ id }: { id: string }) {
   const recipe = useQuery(api.recipes.get, { id: id as Id<"recipes"> });
-  const { isLoading: signingIn } = useConvexAuth();
+  const signingIn = useSigningIn();
 
   // Until sign-in finishes, your own private recipe looks missing
   if (recipe === undefined || (recipe === null && signingIn)) {
