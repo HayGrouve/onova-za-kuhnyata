@@ -13,6 +13,7 @@ import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { useSingleFlight } from "@/hooks/use-single-flight";
 import { compressImage } from "@/lib/image-utils";
+import { uploadImage } from "@/lib/upload-image";
 import { ChefPhoto } from "@/components/profile/ChefPhoto";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -59,13 +60,7 @@ export function ProfileForm({ user, accountUrl }: { user: Doc<"users">; accountU
     try {
       let avatar: "none" | "account" | { storageId: Id<"_storage"> } | undefined;
       if (photo && typeof photo === "object") {
-        const response = await fetch(await generateUploadUrl(), {
-          method: "POST",
-          headers: { "Content-Type": photo.file.type },
-          body: photo.file,
-        });
-        if (!response.ok) throw new Error(`Upload failed: ${response.status}`);
-        avatar = { storageId: (await response.json()).storageId };
+        avatar = { storageId: await uploadImage(photo.file, generateUploadUrl) };
       } else if (photo) {
         avatar = photo;
       }
