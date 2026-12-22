@@ -8,6 +8,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { AuthenticatedMobileNav } from "@/components/authenticated-mobile-nav";
 import { Footer } from "@/components/footer";
 import { Navbar } from "@/components/navbar";
+import { OfflineSync } from "@/components/offline/OfflineSync";
 import { Toaster } from "@/components/ui/sonner";
 import { GlobalCommandPalette } from "@/components/command-palette/GlobalCommandPalette";
 import { siteUrl } from "@/lib/site-url";
@@ -112,6 +113,7 @@ export default function RootLayout({
               <Footer />
             </div>
             <AuthenticatedMobileNav />
+            <OfflineSync />
             {/* Long enough to reach the Undo button on a toast */}
             <Toaster position="top-center" duration={6000} />
             <GlobalCommandPalette />

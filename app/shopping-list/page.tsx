@@ -1,7 +1,8 @@
 "use client";
 
 import { once } from "@/hooks/use-single-flight";
-import { useQuery, useMutation, useAction } from "convex/react";
+import { useShoppingList } from "@/hooks/use-shopping-list";
+import { useMutation, useAction } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  CloudOff,
+  CloudUpload,
   Trash2,
   Plus,
   Eraser,
@@ -37,49 +40,49 @@ import { useState, useMemo, useEffect } from "react";
 import { toast } from "sonner";
 import { cn, pluralize } from "@/lib/utils";
 import { aisleLabel } from "@/lib/labels";
-import { Id } from "../../convex/_generated/dataModel";
+import type { ListItem } from "@/lib/offline-list";
+import { mergeLines, type MergedLine } from "@/lib/shopping-lines";
 
-type AggregatedItem = {
-  id: string;
-  ids: Id<"shoppingList">[];
-  ingredient: string;
-  isChecked: boolean;
-  count: number;
-  recipeId?: Id<"recipes">;
-  recipeTitle?: string;
-  category?: string;
-};
+type Section = { id: string; title: string; lines: MergedLine<ListItem>[] };
 
-interface GroupedItems {
-  [key: string]: {
-    id: string;
-    title: string;
-    items: AggregatedItem[];
+/** The list in sections, each product summed into one line. */
+function toSections(items: ListItem[], groupBy: "category" | "recipe"): Section[] {
+  const position = new Map(items.map((item, index) => [item.key, index]));
+  const merge = (some: ListItem[]) =>
+    [
+      ...mergeLines(some.filter((item) => !item.isChecked)),
+      ...mergeLines(some.filter((item) => item.isChecked)),
+    ].sort((a, b) => position.get(a.rows[0].key)! - position.get(b.rows[0].key)!);
+
+  const sections = new Map<string, Section>();
+  const put = (id: string, title: string, lines: MergedLine<ListItem>[]) => {
+    const section = sections.get(id) ?? { id, title, lines: [] };
+    section.lines.push(...lines);
+    sections.set(id, section);
   };
+
+  if (groupBy === "recipe") {
+    for (const id of new Set(items.map((item) => item.recipeId ?? OWN))) {
+      const some = items.filter((item) => (item.recipeId ?? OWN) === id);
+      put(id, some[0].recipeTitle ?? "Други продукти", merge(some));
+    }
+    return [...sections.values()].sort(
+      (a, b) => Number(b.id === OWN) - Number(a.id === OWN) || a.title.localeCompare(b.title, "bg")
+    );
+  }
+  for (const line of merge(items)) {
+    // The same product can have rows with and without an aisle
+    const aisle = line.rows.find((item) => item.category !== "Other")?.category ?? "Other";
+    put(aisle, aisleLabel(aisle), [line]);
+  }
+  return [...sections.values()].sort(
+    (a, b) => Number(a.id === "Other") - Number(b.id === "Other") || a.title.localeCompare(b.title, "bg")
+  );
 }
+const OWN = "own";
 
 export default function ShoppingListPage() {
-  const items = useQuery(api.shoppingList.listWithDetails);
-  const addItem = useMutation(api.shoppingList.add);
-  // Show the tick straight away (also while offline, until it syncs)
-  const toggleBatch = useMutation(api.shoppingList.toggleBatch).withOptimisticUpdate(
-    (localStore, { ids, isChecked }) => {
-      const current = localStore.getQuery(api.shoppingList.listWithDetails, {});
-      if (current === undefined || isChecked === undefined) return;
-      const changed = new Set<string>(ids);
-      let delta = 0;
-      const next = current.map((item) => {
-        if (!changed.has(item._id) || item.isChecked === isChecked) return item;
-        delta += isChecked ? -1 : 1;
-        return { ...item, isChecked };
-      });
-      localStore.setQuery(api.shoppingList.listWithDetails, {}, next);
-      const badge = localStore.getQuery(api.shoppingList.getBadgeCount, {});
-      if (badge !== undefined) localStore.setQuery(api.shoppingList.getBadgeCount, {}, badge + delta);
-    }
-  );
-  const removeBatch = useMutation(api.shoppingList.removeBatch);
-  const clearAll = useMutation(api.shoppingList.clearAll);
+  const { items, isOffline, waitingCount, add, setChecked, remove } = useShoppingList();
   const organizeShoppingList = useAction(api.ai.organizeShoppingList);
   const restoreShoppingListItems = useMutation(api.ai.restoreShoppingListItems);
 
@@ -103,13 +106,19 @@ export default function ShoppingListPage() {
     setIsOrganizing(true);
 
     try {
-      const { merged, originals } = await organizeShoppingList({});
+      const { sorted, unsorted, originals } = await organizeShoppingList({});
       setCooldown(30);
+      if (sorted === 0 && unsorted === 0) {
+        toast.info("За останалите продукти няма подходящ щанд.");
+        return;
+      }
       toast.success(
-        merged > 0
-          ? `Подредено по щандове, ${merged === 1 ? "събран 1 повтарящ се продукт" : `събрани ${merged} повтарящи се продукта`}`
-          : "Подредено по щандове",
+        sorted > 0 ? `Подредих ${pluralize(sorted, "продукт", "продукта")} по щандове` : "Подредено по щандове",
         {
+          description:
+            unsorted > 0
+              ? `За още ${pluralize(unsorted, "продукт", "продукта")} AI не отговори. Опитай пак след малко.`
+              : undefined,
           action:
             originals.length > 0
               ? {
@@ -150,117 +159,43 @@ export default function ShoppingListPage() {
     localStorage.setItem("shoppingListGroupBy", value);
   };
 
-  // Snapshot items before deleting them so the toast can put them back.
-  const removeWithUndo = async (ids: Id<"shoppingList">[], message: string) => {
-    const doomed = (items ?? []).filter((i) => ids.includes(i._id));
-    await removeBatch({ ids });
+  const removeWithUndo = (doomed: ListItem[], message: string) => {
+    remove(doomed.map((item) => item.ref));
     toast.success(message, {
       action: {
         label: "Отмени",
-        // Undo re-creates deleted rows, so a double click must not run it twice
+        // Undo adds the items again, so a double click must not run it twice
         onClick: once(() =>
-          restoreShoppingListItems({
-            items: doomed.map((i) => ({
-              id: i._id,
-              item: {
-                ingredient: i.ingredient,
-                isChecked: i.isChecked,
-                recipeId: i.recipeId,
-                category: i.category,
-              },
-            })),
-          })
+          add(
+            doomed.map(({ ingredient, isChecked, category, recipeId, recipeTitle, planDate }) => ({
+              ingredient,
+              isChecked,
+              category,
+              recipeId,
+              recipeTitle,
+              planDate,
+            }))
+          )
         ),
       },
     });
   };
 
   const handleClearChecked = () => {
-    const ids = (items ?? []).filter((i) => i.isChecked).map((i) => i._id);
-    if (ids.length) void removeWithUndo(ids, `Махнах ${pluralize(ids.length, "отметнат продукт", "отметнати продукта")}`);
+    const checked = (items ?? []).filter((item) => item.isChecked);
+    const count = mergeLines(checked).length;
+    if (count) removeWithUndo(checked, `Махнах ${pluralize(count, "отметнат продукт", "отметнати продукта")}`);
   };
 
-  const handleAddItem = async (e: React.FormEvent) => {
+  const handleAddItem = (e: React.FormEvent) => {
     e.preventDefault();
     const ingredient = newItem.trim();
     if (!ingredient) return;
-    // Clear first so a quick second Enter doesn't add the same item again
     setNewItem("");
-    try {
-      await addItem({ ingredient });
-    } catch (error) {
-      setNewItem(ingredient);
-      toast.error("Не успях да добавя продукта", {
-        description:
-          error instanceof ConvexError && typeof error.data === "string"
-            ? error.data
-            : "Провери връзката си и опитай пак.",
-      });
-    }
+    add([{ ingredient }]);
   };
 
-  // Grouping logic
-  const sortedGroups = useMemo(() => {
-    if (!items) return [];
-
-    const groupedItems: GroupedItems = {};
-
-    items.forEach((item) => {
-      let groupKey = "";
-      let groupTitle = "";
-
-      if (groupBy === "recipe") {
-        groupKey = item.recipeId ? item.recipeId : "general";
-        groupTitle = item.recipeTitle ? item.recipeTitle : "Други продукти";
-      } else {
-        groupKey = item.category || "Other";
-        groupTitle = aisleLabel(item.category || "Other");
-      }
-
-      if (!groupedItems[groupKey]) {
-        groupedItems[groupKey] = {
-          id: groupKey,
-          title: groupTitle,
-          items: [],
-        };
-      }
-
-      const existingItemIndex = groupedItems[groupKey].items.findIndex(
-        (existing) =>
-          existing.ingredient.toLowerCase().trim() ===
-            item.ingredient.toLowerCase().trim() &&
-          existing.isChecked === item.isChecked
-      );
-
-      if (existingItemIndex >= 0) {
-        groupedItems[groupKey].items[existingItemIndex].ids.push(item._id);
-        groupedItems[groupKey].items[existingItemIndex].count++;
-      } else {
-        groupedItems[groupKey].items.push({
-          id: item._id,
-          ids: [item._id],
-          ingredient: item.ingredient,
-          isChecked: item.isChecked,
-          count: 1,
-          recipeId: item.recipeId,
-          recipeTitle: item.recipeTitle,
-          category: item.category,
-        });
-      }
-    });
-
-    return Object.values(groupedItems).sort((a, b) => {
-      if (groupBy === "recipe") {
-        if (a.id === "general") return -1;
-        if (b.id === "general") return 1;
-        return a.title.localeCompare(b.title, "bg");
-      } else {
-        if (a.id === "Other") return 1;
-        if (b.id === "Other") return -1;
-        return a.title.localeCompare(b.title, "bg");
-      }
-    });
-  }, [items, groupBy]);
+  const sections = useMemo(() => toSections(items ?? [], groupBy), [items, groupBy]);
 
   if (items === undefined) {
     return (
@@ -274,7 +209,20 @@ export default function ShoppingListPage() {
     );
   }
 
+  if (items === null) {
+    return (
+      <div className="container mx-auto max-w-md px-4 py-24 text-center">
+        <CloudOff className="mx-auto size-10 text-muted-foreground" aria-hidden />
+        <h1 className="mt-4 font-display text-2xl font-bold">Няма връзка</h1>
+        <p className="mt-2 text-muted-foreground">
+          Списъкът ти още не е запазен на това устройство. Отвори го веднъж с интернет и после ще работи и без.
+        </p>
+      </div>
+    );
+  }
+
   const hasChecked = items.some((i) => i.isChecked);
+  const hasUnsorted = items.some((i) => i.category === "Other" && !i.isChecked);
 
   return (
     <div className="container mx-auto max-w-2xl px-4 pb-16 pt-6 md:pt-10">
@@ -305,6 +253,22 @@ export default function ShoppingListPage() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+        )}
+      </div>
+
+      {/* Always there, so screen readers hear it appear */}
+      <div role="status">
+        {isOffline && (
+          <p className="mb-4 flex items-start gap-2 rounded-lg bg-muted px-3 py-2.5 text-sm">
+            <CloudOff className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>
+              Няма връзка, но списъкът работи.
+              {waitingCount > 0 &&
+                (waitingCount === 1
+                  ? " 1 промяна чака да се изпрати."
+                  : ` ${waitingCount} промени чакат да се изпратят.`)}
+            </span>
+          </p>
         )}
       </div>
 
@@ -349,14 +313,14 @@ export default function ShoppingListPage() {
                 </Button>
               ))}
             </div>
-            {groupBy === "category" && (
+            {groupBy === "category" && (hasUnsorted || isOrganizing) && (
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={handleOrganize}
-                disabled={isOrganizing || cooldown > 0}
+                disabled={isOrganizing || cooldown > 0 || isOffline}
                 className="text-primary"
-                title="Подреди по щандове и събери повтарящите се продукти"
+                title="AI намира щанд за продуктите в „Други“"
               >
                 {isOrganizing ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -373,47 +337,51 @@ export default function ShoppingListPage() {
           </div>
 
           <div className="space-y-6">
-            {sortedGroups.map((group) => (
-              <section key={group.id}>
+            {sections.map((section) => (
+              <section key={section.id}>
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                  {group.title}
+                  {section.title}
                 </h2>
                 <ul className="divide-y">
-                  {group.items.map((item) => (
-                    <li
-                      key={item.id}
-                      className="group flex items-center gap-3 py-1"
-                    >
-                      <Checkbox
-                        checked={item.isChecked}
-                        onCheckedChange={(checked) => toggleBatch({ ids: item.ids, isChecked: checked === true })}
-                        id={item.id}
-                      />
-                      <label
-                        htmlFor={item.id}
-                        className={cn(
-                          "min-w-0 flex-1 cursor-pointer py-1.5 [overflow-wrap:anywhere]",
-                          item.isChecked && "line-through text-muted-foreground"
-                        )}
-                      >
-                        {item.ingredient}
-                        {item.count > 1 && (
-                          <span className="ml-2 text-sm text-muted-foreground">
-                            ×{item.count}
+                  {section.lines.map(({ text, rows }) => {
+                    const { key, isChecked } = rows[0];
+                    const isWaiting = isOffline && rows.some((item) => item.isPending);
+                    return (
+                      <li key={`${key}:${isChecked}`} className="group flex min-h-11 items-center gap-3">
+                        <Checkbox
+                          checked={isChecked}
+                          onCheckedChange={(checked) => setChecked(rows.map((item) => item.ref), checked === true)}
+                          id={key}
+                          // 24px to see, 44px to tap
+                          className="relative size-6 rounded-md after:absolute after:-inset-2.5 [&_svg]:size-4.5"
+                        />
+                        <label
+                          htmlFor={key}
+                          className={cn(
+                            "min-w-0 flex-1 cursor-pointer py-2.5 [overflow-wrap:anywhere]",
+                            isChecked && "line-through text-muted-foreground"
+                          )}
+                        >
+                          {text}
+                        </label>
+                        {isWaiting && (
+                          <span title="Чака връзка" className="text-muted-foreground">
+                            <CloudUpload className="size-4" aria-hidden />
+                            <span className="sr-only">Чака връзка</span>
                           </span>
                         )}
-                      </label>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
-                        onClick={() => removeWithUndo(item.ids, `Махнах ${item.ingredient}`)}
-                        aria-label={`Махни ${item.ingredient}`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
-                    </li>
-                  ))}
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="-mr-2 size-11 text-muted-foreground hover:text-destructive md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
+                          onClick={() => removeWithUndo(rows, `Махнах ${text}`)}
+                          aria-label={`Махни ${text}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             ))}
@@ -432,7 +400,7 @@ export default function ShoppingListPage() {
           <AlertDialogFooter>
             <AlertDialogCancel>Отказ</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => clearAll()}
+              onClick={() => remove(items.map((item) => item.ref))}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               Изтрий всички
