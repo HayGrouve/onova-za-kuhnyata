@@ -290,7 +290,7 @@ export const bulgarianKeywords: Record<string, string> = {
     кокосово масло, какаово масло, сусамово масло, пипер, червен пипер, черен пипер, бял пипер, чубрица, кимион, ким, риган, дафинов лист,
     дафин, канела, ванилия, индийско орехче, карамфил, куркума, къри, бахар, шарена сол, самардала, сминдух, шафран, кардамон,
     анасон, подправка, люспа чили, чили, чили прах, сусам, мак, ленено семе, чия, семе, тиквено семе, слънчогледово семе, семка,
-    бакпулвер, набухвател, сода бикарбонат, сода хляб, мая, суха мая, желатин, агар, пектин, какао, шоколад, шоколад капки, шоколадова капка, масло какао,
+    бакпулвер, набухвател, сода, сода бикарбонат, сода хляб, мая, суха мая, желатин, агар, пектин, какао, шоколад, шоколад капки, шоколадова капка, масло какао,
     орех, бадем, лешник, кашу, шамфъстък, фъстък, кедрова ядка, ядка, кокос, кокосова стърготина, стърготина, глазура,
     сладкарска боя, есенция, ром есенция, лимонтузу, лимонена киселина, стевия, ксилитол, подсладител, кленов сироп, сироп агаве,
     глюкоза, пудинг, нишесте царевично, царевично нишесте, картофено нишесте, крем карамел, крем пудинг, локум, халва, бонбон, маршмелоу,
@@ -405,24 +405,14 @@ export function getCategory(rawIngredient: string): string {
     const aisle = bulgarianCategory(rawIngredient);
     if (aisle) return aisle;
   }
-  const item = extractItemName(rawIngredient);
-
-  for (const [category, keywords] of Object.entries(categoryKeywords)) {
-    // Use word boundary matching to avoid partial matches (e.g. "grapefruit" matching "fruit")
-    // We escape special regex characters in keywords just in case
-    if (
-      keywords.some((keyword) => {
-        const escapedKeyword = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const regex = new RegExp(`\\b${escapedKeyword}\\b`, "i");
-        return regex.test(item) || item.includes(keyword); // Fallback to includes for multi-word keywords like "ice cream" if strictly needed, but \b handles spaces fine.
-        // Actually \b works for "ice cream" as \bice cream\b matches "I love ice cream".
-        // But let's stick to regex test.
-      })
-    ) {
-      return category;
+  // The English keywords. This runs for every row each time a list is read, so
+  // it skips lines that have no Latin letters at all.
+  if (/[a-z]/i.test(rawIngredient)) {
+    const item = extractItemName(rawIngredient);
+    for (const [category, keywords] of Object.entries(categoryKeywords)) {
+      if (keywords.some((keyword) => item.includes(keyword))) return category;
     }
   }
-
   return "Other";
 }
 

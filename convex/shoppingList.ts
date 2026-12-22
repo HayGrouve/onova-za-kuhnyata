@@ -23,11 +23,15 @@ export function cleanItem(ingredient: string) {
 
 /** Keeps a list small enough that reading and clearing it stays within limits. */
 export async function assertRoomFor(ctx: MutationCtx, userId: string, count: number) {
-  const existing = await ctx.db
+  if ((await countRows(ctx, userId)) + count > MAX_LIST_ITEMS) throw new ConvexError(LIST_FULL);
+}
+
+async function countRows(ctx: MutationCtx, userId: string) {
+  const rows = await ctx.db
     .query("shoppingList")
     .withIndex("by_user", (q) => q.eq("userId", userId))
     .take(MAX_LIST_ITEMS);
-  if (existing.length + count > MAX_LIST_ITEMS) throw new ConvexError(LIST_FULL);
+  return rows.length;
 }
 
 const LIST_FULL = `Списъкът ти за пазаруване е пълен (${MAX_LIST_ITEMS} продукта). Първо махни някои.`;
@@ -362,6 +366,8 @@ export const sync = mutation({
       return row?.userId === userId ? row : null;
     };
 
+    // Counted once: a count per added item would read a long list a hundred times
+    let count = changes.some(({ kind }) => kind === "add") ? await countRows(ctx, userId) : 0;
     const refused: { index: number; reason: string }[] = [];
     for (const [index, change] of changes.entries()) {
       // A phone's clock can be ahead; nothing was ticked in the future
@@ -371,7 +377,7 @@ export const sync = mutation({
         if (!clientId || (await find(clientId))) continue;
         try {
           const ingredient = cleanItem(change.ingredient);
-          await assertRoomFor(ctx, userId, 1);
+          if (count >= MAX_LIST_ITEMS) throw new ConvexError(LIST_FULL);
           await ctx.db.insert("shoppingList", {
             userId,
             ingredient,
@@ -382,6 +388,7 @@ export const sync = mutation({
             category: aisleOf(ingredient, change.category),
             planDate: change.planDate?.slice(0, 10),
           });
+          count++;
         } catch (error) {
           if (!(error instanceof ConvexError)) throw error;
           refused.push({ index, reason: String(error.data) });
@@ -395,8 +402,10 @@ export const sync = mutation({
       for (const item of change.items) {
         const row = await find(item);
         if (!row) continue;
-        if (change.kind === "remove") await ctx.db.delete(row._id);
-        else if ((row.checkedAt ?? 0) <= at && row.isChecked !== change.isChecked) {
+        if (change.kind === "remove") {
+          await ctx.db.delete(row._id);
+          count--;
+        } else if ((row.checkedAt ?? 0) <= at && row.isChecked !== change.isChecked) {
           await ctx.db.patch(row._id, { isChecked: change.isChecked, checkedAt: at });
         }
       }
