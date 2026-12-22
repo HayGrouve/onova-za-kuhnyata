@@ -117,6 +117,9 @@ const FILLER = stems(`
   serve serving garnish
 `);
 
+/** Whether a folded word never names a product: units, sizes, states, small words. */
+export const isFiller = (stem: string) => FILLER.has(stem);
+
 /** Dropped too, unless nothing else is left: "2 cloves garlic", but "ground cloves". */
 const WEAK = stems("clove juice zest");
 
