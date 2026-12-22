@@ -59,7 +59,7 @@ import { useIsOffline } from "@/hooks/use-shopping-list";
 import { NoConnection } from "@/components/offline/NoConnection";
 import { cn } from "@/lib/utils";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
-import { peopleLabel } from "@/lib/portions";
+import { peopleLabel, plannedRecipeHref } from "@/lib/portions";
 import { WEEK_DAYS } from "@/lib/shopping-lines";
 
 type PlannedMeal = Doc<"mealPlans"> & {
@@ -150,8 +150,7 @@ function DraggableMeal({
           </span>
         ) : (
           <Link
-            // For as many people as it's planned for (lib/portions.ts reads it)
-            href={`/recipe/${meal.recipeId}${meal.servings ? `?people=${meal.servings}` : ""}`}
+            href={plannedRecipeHref(meal.recipeId, meal.servings)}
             className="group/link flex min-h-11 min-w-0 flex-1 flex-col justify-center text-sm leading-tight md:min-h-9"
           >
             <span className="line-clamp-2 font-medium group-hover/link:underline">{meal.recipeTitle}</span>

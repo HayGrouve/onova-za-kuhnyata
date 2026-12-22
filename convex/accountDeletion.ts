@@ -8,7 +8,6 @@ import type { Id } from "./_generated/dataModel";
 import { canReadRecipe } from "./access";
 import { requireUserId } from "./lib/auth";
 import { deleteImageIfUnused } from "./recipes";
-import { avatarOf } from "./users";
 
 // Small batches: a maximum-size recipe is ~250 KB
 const RECIPE_BATCH = 10;
@@ -152,7 +151,8 @@ export const exportMyData = query({
         name: user.name,
         email: user.email ?? null,
         bio: user.bio ?? null,
-        photoUrl: (await avatarOf(ctx, user)) ?? null,
+        // The link as saved, also one from another site that the app no longer shows
+        photoUrl: user.avatarStorageId ? await ctx.storage.getUrl(user.avatarStorageId) : (user.avatarUrl ?? null),
       },
       recipes: await Promise.all(
         recipes.map(async (recipe) => ({

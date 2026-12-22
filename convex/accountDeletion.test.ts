@@ -156,7 +156,7 @@ test("the export holds your recipes with photo links, favourites, list and plans
   const { t, me } = await setup();
   await t.run(async (ctx) => {
     const user = await ctx.db.query("users").withIndex("by_userId", (q) => q.eq("userId", ME.subject)).first();
-    await ctx.db.patch(user!._id, { bio: "Готвя в неделя" });
+    await ctx.db.patch(user!._id, { bio: "Готвя в неделя", avatarUrl: "https://example.bg/me.jpg" });
   });
   const data = await t.withIdentity(ME).query(api.accountDeletion.exportMyData, {});
 
@@ -168,7 +168,7 @@ test("the export holds your recipes with photo links, favourites, list and plans
     { ingredient: "2 лимона", isChecked: false, category: null, recipeId: me.recipeIds[0], planDate: null },
   ]);
   expect(data.removedItems).toMatchObject([{ clientId: "x", ingredient: null, planDate: null }]);
-  expect(data.profile).toMatchObject({ bio: "Готвя в неделя" });
+  expect(data.profile).toMatchObject({ bio: "Готвя в неделя", photoUrl: "https://example.bg/me.jpg" });
   expect(data.mealPlans).toEqual([
     { date: "Monday", mealType: "dinner", recipeId: me.recipeIds[0], title: "Рецепта 0", servings: null },
   ]);

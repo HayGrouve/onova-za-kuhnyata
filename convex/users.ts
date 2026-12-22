@@ -25,7 +25,7 @@ function isClerkImage(url: string) {
  * Акаунт one. Links to other sites, which could be saved until December 2026,
  * are not shown: whoever runs such a site would see every visitor's address.
  */
-export async function avatarOf(ctx: QueryCtx, user: Doc<"users">) {
+async function avatarOf(ctx: QueryCtx, user: Doc<"users">) {
   if (user.avatarStorageId) return (await ctx.storage.getUrl(user.avatarStorageId)) ?? undefined;
   return user.avatarUrl && isClerkImage(user.avatarUrl) ? user.avatarUrl : undefined;
 }
