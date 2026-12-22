@@ -9,11 +9,13 @@ import { Loader2, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { useIsOffline } from "@/hooks/use-shopping-list";
 import { once, useSingleFlight } from "@/hooks/use-single-flight";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
 import { peopleLabel } from "@/lib/portions";
 import { isoDate, mergeLines, previewPlan, weekdayOf, WEEK_DAYS } from "@/lib/shopping-lines";
 import { cn, pluralize } from "@/lib/utils";
+import { NoConnection } from "@/components/offline/NoConnection";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -45,6 +47,7 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
   const shopForPlan = useMutation(api.shoppingList.shopForPlan);
   const undoPlan = useMutation(api.shoppingList.undoPlan);
 
+  const isOffline = useIsOffline();
   const [today] = useState(() => isoDate(new Date()));
   const todayIndex = weekdayOf(today);
   // Only what the person changed; the rest follows the day
@@ -116,6 +119,14 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
     </SheetHeader>
   );
 
+  if ((!meals || !preview) && isOffline) {
+    return (
+      <>
+        {header}
+        <NoConnection>Опитай пак, когато имаш интернет.</NoConnection>
+      </>
+    );
+  }
   if (!meals || !preview) {
     return (
       <>
