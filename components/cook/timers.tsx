@@ -24,7 +24,7 @@ function TimerCard({ timer, now, recipeId }: { timer: CookTimer; now: number; re
       role="status"
       aria-live={done ? "assertive" : "off"}
       className={cn(
-        "flex w-64 shrink-0 items-center gap-2 rounded-lg border bg-card py-1.5 pl-3 pr-1 shadow-sm",
+        "flex w-76 shrink-0 items-center gap-2 rounded-lg border bg-card py-1.5 pl-3 pr-1 shadow-sm",
         done && "border-primary bg-primary text-primary-foreground ring-4 ring-primary/30 motion-safe:animate-pulse"
       )}
     >
@@ -39,7 +39,7 @@ function TimerCard({ timer, now, recipeId }: { timer: CookTimer; now: number; re
             </Link>
           )}
         </p>
-        <p className={cn("font-mono text-lg font-semibold leading-tight tabular-nums", paused && "opacity-60")}>
+        <p className={cn("text-lg font-semibold leading-tight", !done && "font-mono tabular-nums", paused && "opacity-60")}>
           {done ? "Готово!" : formatDuration(left)}
         </p>
       </div>
@@ -137,7 +137,7 @@ export function CookTimerBar() {
             {others > 0 && ` · и още ${others}`}
           </span>
         </span>
-        <span className="shrink-0 font-mono text-lg font-semibold tabular-nums">
+        <span className={cn("shrink-0 text-lg font-semibold", !done && "font-mono tabular-nums")}>
           {time}
           {timer.status === "paused" && <span className="sr-only">, на пауза</span>}
         </span>

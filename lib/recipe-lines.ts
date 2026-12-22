@@ -1,3 +1,6 @@
+// The heading above the list, copied along with it; "За соса:" stays
+const HEADING = /^(?:(?:необходими )?(?:продукти|съставки)|(?:начин на )?приготвяне|ingredients|method)\s*:?$/i;
+
 /**
  * Splits pasted text into rows: one per line, without the bullets, check
  * boxes and numbers recipes put in front ("• 2 яйца", "1. Разбий яйцата").
@@ -13,7 +16,7 @@ export function splitLines(text: string): string[] {
         .replace(/^(?:\d{1,2}[.)]\s+|\d\uFE0F?\u20E3\s*)/u, "")
         .trim()
     )
-    .filter(Boolean);
+    .filter((line) => line && !HEADING.test(line));
 }
 
 /** What a row becomes when `lines` are pasted over its selected text. */

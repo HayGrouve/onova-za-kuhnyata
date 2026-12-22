@@ -78,7 +78,8 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
   const scale = readScale(searchParams, servings) ?? 1;
   const setScale = (value: number) => {
     const query = writeScale(searchParams, value, servings).toString();
-    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+    // Not router.replace: that asks the server again before anything changes
+    window.history.replaceState(null, "", query ? `${pathname}?${query}` : pathname);
   };
   const cookHref = `/recipe/${recipeId}/cook?${writeScale(new URLSearchParams(), scale, servings, true)}`;
 

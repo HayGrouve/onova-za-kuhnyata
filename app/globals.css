@@ -181,6 +181,12 @@
 
 /* On paper: the recipe, without anything to press. */
 @media print {
+  html {
+    /* next-themes sets it inline; dark would colour the page margins */
+    color-scheme: light !important;
+    font-size: 12px;
+  }
+  :root,
   .dark {
     --background: #fff;
     --foreground: #000;

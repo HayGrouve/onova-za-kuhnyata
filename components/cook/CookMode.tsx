@@ -361,6 +361,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
   const [completed, setCompleted] = useState(() => new Set(initial.completed));
   const [sheetOpen, setSheetOpen] = useState(false);
   const [voiceOn, setVoiceOn] = useState(false);
+  const [timerNews, setTimerNews] = useState("");
   const { timers, now } = useCookTimers();
   const wakeLockFailed = useWakeLock();
   const voiceSupported = useVoiceSupported();
@@ -462,7 +463,8 @@ function CookSession({ recipe }: { recipe: Recipe }) {
           label,
           seconds: seg.seconds,
         });
-        toast.success(`${label}: ${formatDuration(seg.seconds)}, пуснат`);
+        // The new timer shows itself; a toast would only cover it
+        setTimerNews(`Таймерът е пуснат: ${label}, ${formatDuration(seg.seconds)}`);
       }
       return true;
     },
@@ -618,7 +620,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-              <span className="truncate">
+              <span className="truncate whitespace-pre">
                 {scale !== 1 && <span className="text-primary"> · {scaleLabel(scale, recipe.servings)}</span>}
                 {wakeLockFailed && <span className="text-xs"> · Екранът може да заспи</span>}
               </span>
@@ -641,6 +643,9 @@ function CookSession({ recipe }: { recipe: Recipe }) {
         {/* Steps also change by swipe, keyboard and voice: announce where we are. */}
         <p className="sr-only" aria-live="polite">
           {finished ? "Готово" : onOverview ? "Подготовка" : `Стъпка ${step + 1} от ${total}`}
+        </p>
+        <p className="sr-only" aria-live="polite">
+          {timerNews}
         </p>
         {voiceOn && (
           <div role="status" className="flex items-center gap-2 bg-muted/50 px-4 py-1 text-xs text-muted-foreground">
@@ -694,7 +699,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
                 )}
                 <h2 className="text-4xl font-bold text-primary md:text-5xl">Добър апетит!</h2>
                 <p className="mt-4 max-w-lg text-xl leading-relaxed text-muted-foreground">
-                  Сготви <span className="font-semibold text-foreground">{recipe.title}</span>. Време е да му се насладиш!
+                  Сготви <span className="font-semibold text-foreground">{recipe.title}</span>. Сега седни и хапни.
                 </p>
                 {runningCount > 0 && (
                   <p className="mt-3 text-sm text-muted-foreground">

@@ -55,10 +55,7 @@ export function InstallDialog({
               </div>
             </div>
           ) : (
-            <div className="flex flex-col items-center gap-4 py-4">
-              <p className="text-center text-muted-foreground">
-                Отваряй Кухнята от началния екран, като всяко друго приложение.
-              </p>
+            <div className="flex flex-col items-center py-2">
               <Button size="lg" onClick={onInstall} className="w-full max-w-sm">
                 <Download className="mr-2 h-4 w-4" />
                 Инсталирай
