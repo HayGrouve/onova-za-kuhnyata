@@ -1,10 +1,14 @@
 "use client";
 
 // Catch-all for unexpected errors so users get a way back instead of a blank page.
+import { useEffect } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 
-export default function Error({ reset }: { error: Error; reset: () => void }) {
+export default function ErrorPage({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  // Shown to the person kindly, but still there for whoever looks into it
+  useEffect(() => console.error(error), [error]);
+
   return (
     <div className="container mx-auto max-w-md px-4 py-24 text-center">
       <h1 className="font-display text-2xl font-bold">Нещо се обърка</h1>
