@@ -232,7 +232,7 @@ export default function ShoppingListPage() {
         {items.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Още действия">
+              <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Още действия">
                 <MoreHorizontal className="h-5 w-5" />
               </Button>
             </DropdownMenuTrigger>
@@ -281,8 +281,9 @@ export default function ShoppingListPage() {
           value={newItem}
           onChange={(e) => setNewItem(e.target.value)}
           placeholder="Добави продукт, напр. мляко…"
+          className="max-md:h-11"
         />
-        <Button type="submit" size="icon" aria-label="Добави">
+        <Button type="submit" size="icon" className="max-md:size-11" aria-label="Добави">
           <Plus className="w-4 h-4" />
         </Button>
       </form>
@@ -294,7 +295,7 @@ export default function ShoppingListPage() {
         </div>
       ) : (
         <>
-          <div className="flex items-center justify-between gap-2 mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex gap-1 bg-muted p-1 rounded-md text-sm">
               {(["category", "recipe"] as const).map((value) => (
                 <Button
@@ -304,7 +305,7 @@ export default function ShoppingListPage() {
                   onClick={() => handleSetGroupBy(value)}
                   aria-pressed={groupBy === value}
                   className={cn(
-                    "h-7",
+                    "h-7 max-md:h-11",
                     groupBy === value &&
                       "bg-background shadow-sm hover:bg-background"
                   )}
@@ -319,13 +320,13 @@ export default function ShoppingListPage() {
                 size="sm"
                 onClick={handleOrganize}
                 disabled={isOrganizing || cooldown > 0 || isOffline}
-                className="text-primary"
+                className="text-primary max-md:h-11"
                 title="AI намира щанд за продуктите в „Други“"
               >
                 {isOrganizing ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  <Loader2 className="animate-spin" />
                 ) : (
-                  <Sparkles className="w-4 h-4 mr-2" />
+                  <Sparkles />
                 )}
                 {isOrganizing
                   ? "Подреждам…"

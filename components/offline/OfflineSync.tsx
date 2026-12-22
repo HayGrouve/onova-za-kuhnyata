@@ -12,11 +12,8 @@ import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { sessionMark, type Change } from "@/lib/offline-list";
+import { startSending } from "@/lib/offline-sender";
 import { offlineStore, useOfflineState, useSavedListUse } from "@/hooks/use-shopping-list";
-
-/** Under `MAX_BATCH` in convex/shoppingList.ts. */
-const SEND_AT_ONCE = 100;
-const RETRY_MS = [2_000, 10_000, 60_000];
 
 type Sent = FunctionArgs<typeof api.shoppingList.sync>["changes"][number];
 
@@ -39,6 +36,31 @@ async function alone(work: () => Promise<void>) {
     if (lock) await work();
   });
 }
+
+/** What a change was meant to do, to say that it didn't. */
+function wanted(change: Change) {
+  if (change.kind === "add") return { what: `добавя „${change.ingredient}“`, retry: "Добави го пак." };
+  const [first, ...more] = (offlineStore.read().saved?.rows ?? [])
+    .filter(({ _id, clientId }) => change.items.includes(_id) || (!!clientId && change.items.includes(clientId)))
+    .map(({ ingredient }) => ingredient);
+  const name = first ? `„${first}“${more.length ? ` и още ${more.length}` : ""}` : "продукт от списъка";
+  if (change.kind === "remove") return { what: `махна ${name}`, retry: "Махни го пак." };
+  return change.isChecked
+    ? { what: `отметна ${name}`, retry: "Отметни го пак." }
+    : { what: `махна отметката на ${name}`, retry: "Махни я пак." };
+}
+
+/**
+ * Without a connection Clerk's script can't load, and Clerk leaves that promise
+ * rejected with nobody to catch it. It's expected here: the saved list is
+ * shown, and `isStranded` below brings Clerk back.
+ */
+function ignoreMissingClerk(event: PromiseRejectionEvent) {
+  const code: unknown = event.reason?.code;
+  if (typeof code === "string" && code.startsWith("failed_to_load_clerk")) event.preventDefault();
+}
+// Not in an effect: Clerk can give up before the first one runs
+if (typeof window !== "undefined") window.addEventListener("unhandledrejection", ignoreMissingClerk);
 
 const RELOADED_KEY = "kuhnyata.reloaded";
 const RELOAD_EVERY_MS = 5 * 60_000;
@@ -76,55 +98,17 @@ export function OfflineSync() {
   const canSend = isAuthenticated && isWebSocketConnected && !!userId;
   useEffect(() => {
     if (!canSend) return;
-    let isStopped = false;
-    let isSending = false;
-    let failures = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const queue = () => {
-      const { waiting } = offlineStore.read();
-      return waiting?.userId === userId ? waiting.changes : [];
-    };
-
-    const sendAll = async () => {
-      while (!isStopped && queue().length > 0) {
-        // After repeated failures one by one, so a single bad change can't hold up the rest
-        const batch = queue().slice(0, failures > 1 ? 1 : SEND_AT_ONCE);
-        const { refused } = await sync({ changes: batch.map(toSend) });
-        offlineStore.done(batch.map(({ id }) => id));
-        failures = 0;
-        for (const { index, reason } of refused) {
-          const change = batch[index];
-          toast.error(
-            change?.kind === "add" ? `Не успях да добавя „${change.ingredient}“` : "Не успях да запазя промяната",
-            { description: reason }
-          );
-        }
-      }
-    };
-    const start = async () => {
-      if (isSending || isStopped || queue().length === 0) return;
-      clearTimeout(timer);
-      isSending = true;
-      try {
-        await alone(sendAll);
-      } catch (error) {
-        failures++;
-        console.warn("Shopping list changes not sent yet:", error);
-      }
-      isSending = false;
-      // It failed, or another tab is sending and may be closed before it's done
-      if (!isStopped && queue().length > 0) {
-        timer = setTimeout(() => void start(), RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
-      }
-    };
-
-    const unsubscribe = offlineStore.subscribe(() => void start());
-    void start();
-    return () => {
-      isStopped = true;
-      clearTimeout(timer);
-      unsubscribe();
-    };
+    return startSending({
+      store: offlineStore,
+      userId,
+      send: (changes) => sync({ changes: changes.map(toSend) }),
+      alone,
+      onRefused: (change, reason) => toast.error(`Не успях да ${wanted(change).what}`, { description: reason }),
+      onDropped: (change) => {
+        const { what, retry } = wanted(change);
+        toast.error(`Не успях да ${what}`, { description: `Опитах няколко пъти. ${retry}`, duration: 15_000 });
+      },
+    });
   }, [canSend, userId, sync]);
 
   // --- Coming back online ---

@@ -16,7 +16,7 @@ const ROW_BATCH = 200;
 /**
  * Erases one person: their recipes a batch at a time (each with its photo,
  * and other people's favourites and plans of it), then their favourites,
- * shopping list, meal plans and, unless `keepRateLimits`, their rate-limit
+ * shopping list, what was removed from it, meal plans and, unless `keepRateLimits`, their rate-limit
  * counters, and finally their `users` row. Reschedules itself until done.
  * Stray files are swept by the daily `storageCleanup.deleteOrphanUploads`.
  */
@@ -46,6 +46,7 @@ export const deleteUserData = internalMutation({
       ctx.db.query("favorites").withIndex("by_user", (q) => q.eq("userId", userId)).take(ROW_BATCH),
       ctx.db.query("shoppingList").withIndex("by_user", (q) => q.eq("userId", userId)).take(ROW_BATCH),
       ctx.db.query("mealPlans").withIndex("by_user_date", (q) => q.eq("userId", userId)).take(ROW_BATCH),
+      ctx.db.query("removedItems").withIndex("by_user_client", (q) => q.eq("userId", userId)).take(ROW_BATCH),
       keepRateLimits
         ? Promise.resolve([])
         : ctx.db.query("rateLimits").withIndex("by_user_action", (q) => q.eq("userId", userId)).take(ROW_BATCH),
@@ -180,6 +181,7 @@ export const exportMyData = query({
           mealType: plan.mealType,
           recipeId: plan.recipeId,
           title: await titleOf(plan.recipeId),
+          servings: plan.servings,
         }))
       ),
     };

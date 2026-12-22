@@ -103,11 +103,30 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_user_client", ["userId", "clientId"])
     .index("by_recipe", ["recipeId"]),
+  // What must be remembered about rows gone from a shopping list; trimmed
+  // after a month (convex/cleanup.ts)
+  removedItems: defineTable({
+    userId: v.string(),
+    removedAt: v.number(),
+    // A device that never heard its item arrived sends it again; it must not
+    // come back after another device deleted it
+    clientId: v.optional(v.string()),
+    // A line bought for the plan, so shopping for the plan again before
+    // `planDate` doesn't ask for it twice
+    planDate: v.optional(v.string()),
+    recipeId: v.optional(v.id("recipes")),
+    ingredient: v.optional(v.string()),
+  })
+    .index("by_user_client", ["userId", "clientId"])
+    .index("by_user_plan", ["userId", "planDate"])
+    .index("by_removedAt", ["removedAt"]),
   mealPlans: defineTable({
     userId: v.string(),
     date: v.string(), // Day of the repeating week, e.g. "Monday"
     mealType: v.string(), // breakfast, lunch, dinner
     recipeId: v.id("recipes"),
+    // For how many people; without it, as many as the recipe is written for
+    servings: v.optional(v.number()),
   })
     .index("by_user_date", ["userId", "date"])
     .index("by_recipe", ["recipeId"]),

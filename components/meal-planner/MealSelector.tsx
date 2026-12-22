@@ -17,8 +17,8 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Search, Loader2, Clock, ChefHat, Heart } from "lucide-react";
-import Image from "next/image";
+import { Search, Loader2, Clock, Heart } from "lucide-react";
+import { RecipePhoto } from "@/components/RecipeCard";
 
 import { useDebounce } from "@/hooks/use-debounce";
 
@@ -59,7 +59,7 @@ export function MealSelector({
 
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="flex h-full w-full flex-col sm:max-w-[540px]">
+      <SheetContent className="flex h-full w-full flex-col p-0 sm:max-w-[540px]">
         <SheetHeader className="px-6 pt-6 pb-0 mb-0">
           <SheetTitle>Избери рецепта</SheetTitle>
           <SheetDescription>
@@ -71,14 +71,14 @@ export function MealSelector({
 
         <div className="flex flex-col gap-4 px-6">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               type="search"
               name="q"
               autoComplete="off"
               aria-label="Търси рецепти"
               placeholder="Търси рецепти…"
-              className="pl-8"
+              className="pl-8 max-md:h-11"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -90,7 +90,7 @@ export function MealSelector({
               checked={favoritesOnly}
               onCheckedChange={setFavoritesOnly}
             />
-            <Label htmlFor="favorites-mode">Само любими</Label>
+            <Label htmlFor="favorites-mode" className="max-md:min-h-11">Само любими</Label>
           </div>
         </div>
 
@@ -113,21 +113,13 @@ export function MealSelector({
                   className="flex w-full items-center gap-3 rounded-lg border p-2 text-left transition-colors hover:bg-accent"
                   onClick={() => onSelect(recipe._id)}
                 >
-                  <span className="relative block h-16 w-16 shrink-0 overflow-hidden rounded-md bg-muted">
-                    {recipe.imageUrl ? (
-                      <Image
-                        src={recipe.imageUrl}
-                        alt=""
-                        fill
-                        sizes="64px"
-                        className="object-cover"
-                      />
-                    ) : (
-                      <span className="flex h-full w-full items-center justify-center">
-                        <ChefHat className="h-8 w-8 text-muted-foreground/50" />
-                      </span>
-                    )}
-                  </span>
+                  <RecipePhoto
+                    src={recipe.imageUrl}
+                    title={recipe.title}
+                    alt=""
+                    sizes="64px"
+                    className="size-16 shrink-0 rounded-md"
+                  />
                   <span className="block min-w-0 flex-1">
                     <span className="mb-1 block truncate font-medium leading-none">
                       {recipe.title}
@@ -156,7 +148,7 @@ export function MealSelector({
               {status === "CanLoadMore" && (
                 <Button
                   variant="ghost"
-                  className="w-full mt-2"
+                  className="mt-2 w-full max-md:h-11"
                   onClick={() => loadMore(10)}
                   disabled={isLoading}
                 >

@@ -11,6 +11,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { once, useSingleFlight } from "@/hooks/use-single-flight";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
+import { peopleLabel } from "@/lib/portions";
 import { isoDate, mergeLines, previewPlan, weekdayOf, WEEK_DAYS } from "@/lib/shopping-lines";
 import { cn, pluralize } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -53,22 +54,34 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
   const choose = (meals: { id: string }[], isOn: boolean) =>
     setChoices((old) => ({ ...old, ...Object.fromEntries(meals.map(({ id }) => [id, isOn])) }));
 
+  // Products they already bought and want once more, by `lineKey`
+  const [again, setAgain] = useState<ReadonlySet<string>>(new Set());
+  const askAgain = (key: string, isOn: boolean) =>
+    setAgain((old) => new Set(isOn ? [...old, key] : [...old].filter((one) => one !== key)));
+
   const meals = planned?.meals;
+  const remembered = planned?.bought;
   const chosen = meals?.filter(isChosen) ?? [];
   const chosenKey = chosen.map(({ id }) => id).join();
   const preview = useMemo(
     () => {
       const ids = new Set<string>(chosenKey.split(","));
-      return meals && list && previewPlan(meals.filter(({ id }) => ids.has(id)), list, today);
+      return (
+        meals && list && previewPlan(meals.filter(({ id }) => ids.has(id)), list, today, { remembered, again })
+      );
     },
-    [meals, list, chosenKey, today]
+    [meals, list, remembered, again, chosenKey, today]
   );
 
   const [submit, isSaving] = useSingleFlight(async () => {
     if (!preview) return;
     const count = mergeLines(preview.add).length;
     try {
-      const result = await shopForPlan({ mealIds: chosen.map(({ id }) => id as Id<"mealPlans">), today });
+      const result = await shopForPlan({
+        mealIds: chosen.map(({ id }) => id as Id<"mealPlans">),
+        today,
+        again: [...again],
+      });
       onClose();
       toast.success(
         count > 0 ? `Добавих ${pluralize(count, "продукт", "продукта")} в списъка` : "Обнових списъка по плана",
@@ -125,7 +138,7 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
     );
   }
 
-  const { products, add, remove, bought } = preview;
+  const { products, add, remove, had } = preview;
   const newCount = mergeLines(add).length;
   const days = WEEK_DAYS.map((day) => ({ day, meals: meals.filter((meal) => meal.day === day) })).filter(
     (day) => day.meals.length > 0
@@ -160,43 +173,72 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
           <h3 id="shop-products" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             За купуване{products.length > 0 && `: ${products.length}`}
           </h3>
-          {bought.length > 0 && (
-            <p className="mt-1 text-sm text-muted-foreground">
-              {pluralize(mergeLines(bought).length, "продукт вече е купен", "продукта вече са купени")} и няма да се{" "}
-              {mergeLines(bought).length === 1 ? "добави" : "добавят"} пак.
-            </p>
-          )}
           {products.length === 0 ? (
             <p className="mt-2 text-sm text-muted-foreground">
               {chosen.length === 0 ? "Избери поне едно ястие." : "Нищо, всичко е купено."}
             </p>
           ) : (
             <ul className="mt-1 divide-y">
-              {products.map(({ text, onList }) => (
+              {products.map(({ text, onList, spare }) => (
                 <li key={text} className="py-2 [overflow-wrap:anywhere]">
                   {text}
                   {onList && (
                     <span className="block text-sm text-muted-foreground">В списъка вече имаш: {onList}</span>
                   )}
+                  {spare && <span className="block text-sm text-muted-foreground">Вече купи: {spare}</span>}
                 </li>
               ))}
             </ul>
           )}
         </section>
+
+        {had.length > 0 && (
+          <section aria-labelledby="shop-had">
+            <h3 id="shop-had" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Вече купено: {had.length}
+            </h3>
+            <p className="mt-1 text-sm text-muted-foreground">Отметни, ако ти трябва пак.</p>
+            <ul className="mt-1">
+              {had.map(({ key, text }, i) => (
+                <li key={key} className="flex min-h-11 items-center gap-3">
+                  <Checkbox
+                    id={`shop-had-${i}`}
+                    className={BIG_CHECKBOX}
+                    checked={again.has(key)}
+                    onCheckedChange={(checked) => askAgain(key, checked === true)}
+                  />
+                  <label
+                    htmlFor={`shop-had-${i}`}
+                    className={cn(
+                      "min-w-0 flex-1 cursor-pointer py-2 [overflow-wrap:anywhere]",
+                      !again.has(key) && "text-muted-foreground"
+                    )}
+                  >
+                    {text}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
 
       <SheetFooter className="border-t px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         {newCount === 0 && remove.length === 0 ? (
           <div className="flex items-center justify-between gap-3" role="status">
             <p className="text-sm">
-              {products.length > 0 ? "Всичко от плана вече е в списъка." : "Няма какво да добавя."}
+              {products.length === 0
+                ? "Няма какво да добавя."
+                : had.length > 0
+                  ? "Останалото вече е в списъка."
+                  : "Всичко от плана вече е в списъка."}
             </p>
-            <Button asChild variant="outline">
+            <Button asChild variant="outline" className="max-md:h-11">
               <Link href="/shopping-list">Към списъка</Link>
             </Button>
           </div>
         ) : (
-          <Button size="lg" onClick={() => void submit()} disabled={isSaving || !planned.complete}>
+          <Button size="lg" className="max-md:h-11" onClick={() => void submit()} disabled={isSaving || !planned.complete}>
             {isSaving ? <Loader2 className="animate-spin" /> : <ShoppingCart />}
             {newCount > 0 ? `Добави ${pluralize(newCount, "продукт", "продукта")}` : "Обнови списъка"}
           </Button>
@@ -206,7 +248,7 @@ function ShopWeek({ onClose }: { onClose: () => void }) {
   );
 }
 
-type Meal = { id: string; day: string; mealType: string; title: string };
+type Meal = { id: string; day: string; mealType: string; title: string; servings?: number };
 
 function DayMeals({
   label,
@@ -233,7 +275,7 @@ function DayMeals({
           checked={on === 0 ? false : on === meals.length ? true : "indeterminate"}
           onCheckedChange={(checked) => onChoose(meals, checked === true)}
         />
-        <label htmlFor={id} className="flex-1 cursor-pointer py-2 font-semibold">
+        <label htmlFor={id} className="flex-1 cursor-pointer py-2.5 font-semibold">
           {label}
           {note && <span className="text-sm font-normal text-muted-foreground"> {note}</span>}
         </label>
@@ -252,7 +294,10 @@ function DayMeals({
               className={cn("min-w-0 flex-1 cursor-pointer py-1.5 leading-snug", !isChosen(meal) && "text-muted-foreground")}
             >
               {meal.title}
-              <span className="block text-xs text-muted-foreground">{mealTypeLabel(meal.mealType)}</span>
+              <span className="block text-xs text-muted-foreground">
+                {mealTypeLabel(meal.mealType)}
+                {meal.servings && `, за ${peopleLabel(meal.servings)}`}
+              </span>
             </label>
           </li>
         ))}

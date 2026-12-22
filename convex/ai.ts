@@ -10,7 +10,7 @@ import { internal } from "./_generated/api";
 import { asData, generateJson } from "./gemini";
 import { Id } from "./_generated/dataModel";
 import { readableRecipeId } from "./access";
-import { AI_DAILY_MESSAGE, AI_QUOTA, rateLimitMessage, takeDailyAiCall, takeQuota } from "./rateLimit";
+import { AI_QUOTA, chargeDailyAiCall, rateLimitMessage, takeQuota } from "./rateLimit";
 import { readableRecipes, takeWithinBudget } from "./feed";
 import { assertRoomFor, cleanItem, MAX_LIST_ITEMS } from "./shoppingList";
 import { aisleOf, categoryKeywords } from "./categories";
@@ -48,7 +48,7 @@ export const checkRateLimit = internalMutation({
       throw new ConvexError(rateLimitMessage(quota.retryAfterMs));
     }
     // Last, so a call refused above costs the others nothing
-    if (!(await takeDailyAiCall(ctx))) throw new ConvexError(AI_DAILY_MESSAGE);
+    await chargeDailyAiCall(ctx, args.userId);
 
     if (existingLimit) {
       await ctx.db.patch(existingLimit._id, { lastCalledAt: now });
@@ -432,7 +432,7 @@ export const organizeShoppingList = action({
         await Promise.all(
           batches.map(async (batch, i) => {
             try {
-              if (i > 0) await ctx.runMutation(internal.rateLimit.consumeDailyAiCall, {});
+              if (i > 0) await ctx.runMutation(internal.rateLimit.consumeAiCall, { userId });
               const raw = await generateJson(buildAislePrompt(batch.map(({ text }) => text)), {
                 timeoutMs: AISLE_TIMEOUT_MS,
                 thinking: "low",
@@ -547,6 +547,7 @@ export const getRecipeIngredients = internalQuery({
     const recipe = await ctx.db.get(args.recipeId);
     return (
       recipe && {
+        userId: recipe.userId,
         ingredients: recipe.ingredients,
         tagged: recipe.ingredientKeys !== undefined && recipe.ingredientAmounts !== undefined,
       }
@@ -597,7 +598,7 @@ export const tagRecipeIngredients = internalAction({
   },
   returns: v.boolean(),
   handler: async (ctx, { recipeId, attempt = 0, once = false }): Promise<boolean> => {
-    const recipe: { ingredients: string[]; tagged: boolean } | null = await ctx.runQuery(
+    const recipe: { userId: string; ingredients: string[]; tagged: boolean } | null = await ctx.runQuery(
       internal.ai.getRecipeIngredients,
       { recipeId }
     );
@@ -606,7 +607,10 @@ export const tagRecipeIngredients = internalAction({
     const { ingredients } = recipe;
 
     try {
-      await ctx.runMutation(internal.rateLimit.consumeDailyAiCall, {});
+      await ctx.runMutation(internal.rateLimit.consumeDailyAiCall, {
+        // The backfill is ours to pay for
+        userId: once ? null : recipe.userId,
+      });
       const raw = await generateJson(buildIngredientAnalysisPrompt(ingredients));
       const analysis = sanitizeIngredientAnalysis(raw, ingredients);
       if (!analysis) throw new Error("Unexpected ingredient analysis shape");

@@ -29,7 +29,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { MealSelector } from "@/components/meal-planner/MealSelector";
 import { ShopWeekSheet } from "@/components/meal-planner/ShopWeekSheet";
-import Image from "next/image";
+import { RecipePhoto } from "@/components/RecipeCard";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 import { ConvexError } from "convex/values";
 import {
@@ -57,6 +57,7 @@ import {
 } from "@dnd-kit/core";
 import { cn } from "@/lib/utils";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
+import { peopleLabel } from "@/lib/portions";
 import { WEEK_DAYS } from "@/lib/shopping-lines";
 
 type PlannedMeal = Doc<"mealPlans"> & {
@@ -116,7 +117,7 @@ function DraggableMeal({
       ref={setNodeRef}
       style={style}
       className={cn(
-        "group relative flex items-center gap-2 rounded-md border bg-background p-1.5 pr-7 shadow-xs",
+        "group relative flex items-center gap-2 rounded-md border bg-background p-1.5 pr-12 shadow-xs md:pr-7",
         isDragging && "opacity-60 shadow-lg"
       )}
     >
@@ -131,17 +132,15 @@ function DraggableMeal({
           ref={setActivatorNodeRef}
           {...attributes}
           aria-label={`Премести ${title}`}
-          className="relative h-9 w-9 shrink-0 overflow-hidden rounded bg-muted"
+          className="size-11 shrink-0 overflow-hidden rounded md:size-9"
         >
-          {meal.recipeImage && (
-            <Image
-              src={meal.recipeImage}
-              alt=""
-              fill
-              sizes="36px"
-              className="pointer-events-none object-cover"
-            />
-          )}
+          <RecipePhoto
+            src={meal.recipeImage}
+            title={title}
+            alt=""
+            sizes="44px"
+            className="pointer-events-none size-full"
+          />
         </button>
         {unavailable ? (
           <span className="text-sm italic leading-tight text-muted-foreground line-clamp-2">
@@ -150,9 +149,12 @@ function DraggableMeal({
         ) : (
           <Link
             href={`/recipe/${meal.recipeId}`}
-            className="text-sm font-medium leading-tight line-clamp-2 hover:underline"
+            className="group/link flex min-h-11 min-w-0 flex-1 flex-col justify-center text-sm leading-tight md:min-h-9"
           >
-            {meal.recipeTitle}
+            <span className="line-clamp-2 font-medium group-hover/link:underline">{meal.recipeTitle}</span>
+            {meal.servings && (
+              <span className="text-xs text-muted-foreground">за {peopleLabel(meal.servings)}</span>
+            )}
           </Link>
         )}
       </div>
@@ -160,7 +162,7 @@ function DraggableMeal({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            className="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+            className="absolute right-1 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground md:size-6 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
             aria-label={`Действия за ${title}`}
           >
             <MoreHorizontal className="h-3.5 w-3.5" />
@@ -230,7 +232,7 @@ function MealSlot({
       <button
         onClick={onAdd}
         className={cn(
-          "flex items-center justify-center gap-1 rounded-md border border-dashed py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary hover:text-primary",
+          "flex items-center justify-center gap-1 rounded-md border border-dashed py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary hover:text-primary max-md:min-h-11",
           meals.length > 0 && "border-transparent"
         )}
         aria-label={`Добави ${mealTypeLabel(mealType).toLowerCase()} за ${dayLabel(day).toLowerCase()}`}
@@ -350,7 +352,12 @@ export default function MealPlannerPage() {
       action: {
         label: "Отмени",
         onClick: once(() =>
-          addMeal({ date: meal.date, mealType: meal.mealType, recipeId: meal.recipeId }).catch(
+          addMeal({
+            date: meal.date,
+            mealType: meal.mealType,
+            recipeId: meal.recipeId,
+            servings: meal.servings,
+          }).catch(
             (error) =>
               toast.error(
                 // e.g. "Your week is full"; otherwise the recipe went away
@@ -493,7 +500,7 @@ export default function MealPlannerPage() {
         <h1 className="font-display text-3xl font-bold tracking-tight md:text-4xl">План за седмицата</h1>
 
         <div className="flex items-center gap-2 max-sm:w-full">
-          <Button variant="outline" onClick={handleAutoGenerate} disabled={isGenerating}>
+          <Button variant="outline" className="max-md:h-11" onClick={handleAutoGenerate} disabled={isGenerating}>
             {isGenerating ? <Loader2 className="animate-spin" /> : <Sparkles className="text-primary" />}
             {isGenerating ? (
               "Пълня…"
@@ -503,7 +510,7 @@ export default function MealPlannerPage() {
               </span>
             )}
           </Button>
-          <Button className="max-sm:flex-1" onClick={() => setIsShopOpen(true)}>
+          <Button className="max-md:h-11 max-sm:flex-1" onClick={() => setIsShopOpen(true)}>
             <ShoppingCart />
             <span>
               Пазарувай<span className="max-sm:sr-only"> за седмицата</span>
@@ -512,7 +519,7 @@ export default function MealPlannerPage() {
           {mealPlans && mealPlans.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Още действия">
+                <Button variant="ghost" size="icon" className="max-md:size-11" aria-label="Още действия">
                   <MoreHorizontal className="h-5 w-5" />
                 </Button>
               </DropdownMenuTrigger>

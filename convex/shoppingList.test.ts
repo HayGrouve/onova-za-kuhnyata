@@ -3,7 +3,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { mergeLines } from "../lib/shopping-lines";
+import { lineKey, mergeLines } from "../lib/shopping-lines";
 import schema from "./schema";
 import { MAX_BATCH, MAX_ITEM_LENGTH, MAX_LIST_ITEMS } from "./shoppingList";
 
@@ -135,12 +135,70 @@ describe("shopping for the plan", () => {
     const { t, user, meals, shop } = await planned();
     const other = t.withIdentity({ subject: "user_b", tokenIdentifier: "test|user_b" });
     const today = new Date().toISOString().slice(0, 10);
-    expect(await other.query(api.shoppingList.plannedMeals, {})).toEqual({ meals: [], complete: true });
+    expect(await other.query(api.shoppingList.plannedMeals, {})).toEqual({ meals: [], complete: true, bought: [] });
     const theirs = await other.mutation(api.shoppingList.shopForPlan, { mealIds: [meals.cake], today });
     expect(theirs.added).toEqual([]);
     const { added } = await shop(meals.cake);
     await other.mutation(api.shoppingList.undoPlan, { added, replaced: [] });
     expect(await user.query(api.shoppingList.list, {})).toHaveLength(2);
+  });
+
+  test("what was bought isn't asked for again once it's cleared off the list", async () => {
+    const { user, meals, cake, shop, list } = await planned();
+    const all = [meals.omelette, meals.cake];
+    const today = new Date().toISOString().slice(0, 10);
+    await shop(...all);
+    const rows = await user.query(api.shoppingList.listWithDetails, {});
+    const flour = rows.find((i) => i.ingredient === "200 г брашно")!;
+    await user.mutation(api.shoppingList.toggleBatch, { ids: [flour._id], isChecked: true });
+    // "Махни отметнатите" on the page goes through sync
+    await user.mutation(api.shoppingList.sync, {
+      changes: [{ kind: "remove", items: [flour._id], at: Date.now() }],
+    });
+    const without = ["2 яйца", "3 яйца", "50 г сирене"];
+    expect(await list()).toEqual(without);
+
+    expect(await shop(...all)).toMatchObject({ added: [], kept: 3, bought: 1 });
+    expect(await list()).toEqual(without);
+    const { bought } = await user.query(api.shoppingList.plannedMeals, {});
+    expect(bought).toEqual([{ ingredient: "200 г брашно", recipeId: cake, planDate: flour.planDate }]);
+
+    // Asked for by name, it's added
+    const again = [lineKey("200 г брашно")];
+    const { added } = await user.mutation(api.shoppingList.shopForPlan, { mealIds: all, today, again });
+    expect(added).toHaveLength(1);
+    expect(await list()).toEqual([...without, "200 г брашно"].sort());
+  });
+
+  test("undoing the clean-up takes the bought line back from memory", async () => {
+    const { user, meals, shop } = await planned();
+    await shop(meals.cake);
+    const [row] = await user.query(api.shoppingList.listWithDetails, {});
+    await user.mutation(api.shoppingList.toggleBatch, { ids: [row._id], isChecked: true });
+    await user.mutation(api.shoppingList.clearChecked, {});
+    expect((await user.query(api.shoppingList.plannedMeals, {})).bought).toHaveLength(1);
+    const { ingredient, recipeId, planDate } = row;
+    await user.mutation(api.shoppingList.sync, {
+      changes: [{ kind: "add", clientId: "undo", ingredient, recipeId, planDate, isChecked: true, at: Date.now() }],
+    });
+    // Remembered once, by the list; twice would cover two meals
+    expect((await user.query(api.shoppingList.plannedMeals, {})).bought).toEqual([]);
+    expect(await shop(meals.cake)).toMatchObject({ added: [], bought: 1 });
+  });
+
+  test("a meal for another number of people is shopped for that many", async () => {
+    const t = convexTest(schema, modules);
+    const user = t.withIdentity(USER);
+    const recipeId = await user.mutation(api.recipes.create, {
+      title: "Кекс", description: "", ingredients: ["4 яйца", "300 г брашно", "сол на вкус"], steps: ["Изпечи."],
+      storageId: "", servings: 6,
+    });
+    const today = new Date().toISOString().slice(0, 10);
+    const id = await user.mutation(api.mealPlans.add, { date: "Friday", mealType: "dinner", recipeId, servings: 9 });
+    const { meals } = await user.query(api.shoppingList.plannedMeals, {});
+    expect(meals).toMatchObject([{ servings: 9, ingredients: ["6 яйца", "450 г брашно", "сол на вкус"] }]);
+    await user.mutation(api.shoppingList.shopForPlan, { mealIds: [id], today });
+    expect((await user.query(api.shoppingList.list, {})).map((i) => i.ingredient)).toEqual(meals[0].ingredients);
   });
 
   test("a made-up date falls back to the server's", async () => {
@@ -206,6 +264,35 @@ describe("sync", () => {
     });
     await user.mutation(api.shoppingList.toggleBatch, { ids: [milk], isChecked: true });
     expect((await user.query(api.shoppingList.list, {}))[0].checkedAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  test("an item deleted elsewhere doesn't come back when its lost answer is retried", async () => {
+    const t = convexTest(schema, modules);
+    const user = t.withIdentity(USER);
+    const change = add("a", "2 домата");
+    await user.mutation(api.shoppingList.sync, { changes: [change] }); // the phone never hears back
+    const [row] = await user.query(api.shoppingList.list, {});
+    await user.mutation(api.shoppingList.remove, { id: row._id }); // on the laptop
+    expect(await user.mutation(api.shoppingList.sync, { changes: [change] })).toEqual({ refused: [] });
+    expect(await user.query(api.shoppingList.list, {})).toEqual([]);
+
+    // Every other way of deleting remembers it too
+    for (const [clientId, clear] of [
+      ["b", (id: Id<"shoppingList">) => user.mutation(api.shoppingList.removeBatch, { ids: [id] })],
+      ["c", () => user.mutation(api.shoppingList.clearAll, {})],
+      ["d", (id: Id<"shoppingList">) =>
+        user.mutation(api.shoppingList.sync, { changes: [{ kind: "remove", items: [id], at: Date.now() }] })],
+    ] as const) {
+      await user.mutation(api.shoppingList.sync, { changes: [add(clientId, "хляб")] });
+      await clear((await user.query(api.shoppingList.list, {}))[0]._id);
+      await user.mutation(api.shoppingList.sync, { changes: [add(clientId, "хляб")] });
+      expect(await user.query(api.shoppingList.list, {})).toEqual([]);
+    }
+
+    // Someone else's device id is no concern of theirs
+    const other = t.withIdentity({ subject: "user_b", tokenIdentifier: "test|user_b" });
+    await other.mutation(api.shoppingList.sync, { changes: [change] });
+    expect(await other.query(api.shoppingList.list, {})).toHaveLength(1);
   });
 
   test("one refused item doesn't hold up the others", async () => {
