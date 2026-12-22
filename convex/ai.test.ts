@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { TAGGING_RETRY_MS } from "./ai";
 import { asData } from "./gemini";
-import { AI_DAILY_MESSAGE } from "./rateLimit";
+import { AI_DAILY_MESSAGE, AI_DAILY_SHARE, AI_SHARE_MESSAGE } from "./rateLimit";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -160,9 +160,9 @@ describe("the shared daily limit", () => {
     const t = convexTest(schema, modules);
     const call = (userId: string) => t.mutation(internal.ai.checkRateLimit, { userId, actionName: "importRecipeText" });
     await call("a");
-    await t.mutation(internal.rateLimit.consumeDailyAiCall, {}); // tagging
+    await t.mutation(internal.rateLimit.consumeDailyAiCall, { userId: null }); // tagging
     await expect(call("b")).rejects.toThrow(AI_DAILY_MESSAGE);
-    await expect(t.mutation(internal.rateLimit.consumeDailyAiCall, {})).rejects.toThrow(AI_DAILY_MESSAGE);
+    await expect(t.mutation(internal.rateLimit.consumeDailyAiCall, { userId: null })).rejects.toThrow(AI_DAILY_MESSAGE);
 
     // A refused call isn't charged to the person
     const counted = await t.run((ctx) => ctx.db.query("rateLimits").collect());
@@ -180,7 +180,69 @@ describe("the shared daily limit", () => {
       await t.mutation(internal.accountDeletion.deleteUserData, { userId: USER.subject, keepRateLimits });
     }
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-    await expect(t.mutation(internal.rateLimit.consumeDailyAiCall, {})).rejects.toThrow(AI_DAILY_MESSAGE);
+    await expect(t.mutation(internal.rateLimit.consumeDailyAiCall, { userId: null })).rejects.toThrow(AI_DAILY_MESSAGE);
+  });
+});
+
+describe("one person's daily share", () => {
+  const HOUR = 60 * 60_000;
+  const cards = (userId: string) => ({ userId, actionName: "importRecipeText" });
+  const everyone = (t: ReturnType<typeof convexTest>) =>
+    t.run(async (ctx) =>
+      (await ctx.db.query("rateLimits").collect()).find((row) => row.userId === "app:everyone")?.count
+    );
+
+  test("runs out for them alone, and comes back the next day", async () => {
+    vi.setSystemTime(new Date("2026-12-22T00:10:00Z"));
+    const t = convexTest(schema, modules);
+    // Spread over the day, so the hourly quota isn't what stops them
+    for (let i = 0; i < AI_DAILY_SHARE; i++) {
+      await t.mutation(internal.ai.checkRateLimit, cards("a"));
+      vi.setSystemTime(Date.now() + HOUR / 4);
+    }
+    await expect(t.mutation(internal.ai.checkRateLimit, cards("a"))).rejects.toThrow(AI_SHARE_MESSAGE);
+    await expect(t.mutation(internal.rateLimit.consumeAiCall, { userId: "a" })).rejects.toThrow(AI_SHARE_MESSAGE);
+    // What they were refused isn't taken from the others
+    expect(await everyone(t)).toBe(AI_DAILY_SHARE);
+    await t.mutation(internal.ai.checkRateLimit, cards("b"));
+
+    vi.setSystemTime(new Date("2026-12-23T00:00:01Z"));
+    await t.mutation(internal.ai.checkRateLimit, cards("a"));
+  });
+
+  test("every batch of a long list counts", async () => {
+    const prompts = gemini(() => []);
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 90; i++) {
+        const letter = (n: number) => String.fromCodePoint("а".codePointAt(0)! + n).repeat(3);
+        const ingredient = `${letter(i % 10)}${letter(10 + Math.floor(i / 10))}`; // no product we know
+        await ctx.db.insert("shoppingList", { userId: USER.subject, ingredient, isChecked: false, category: "Other" });
+      }
+    });
+    // The answers are useless, so nothing moves; the calls were still made
+    await expect(t.withIdentity(USER).action(api.ai.organizeShoppingList, {})).rejects.toThrow();
+    expect(prompts.length).toBeGreaterThan(1);
+    const counts = await t.run(async (ctx) =>
+      (await ctx.db.query("rateLimits").collect())
+        .filter((row) => row.action.startsWith("aiDaily:") || row.action === "aiCalls")
+        .map((row) => row.count)
+    );
+    expect(counts).toEqual([prompts.length, prompts.length, prompts.length]);
+  });
+
+  test("ingredient tagging counts for whoever saved the recipe", async () => {
+    gemini(() => []);
+    const t = convexTest(schema, modules);
+    const recipeId = await t.run((ctx) =>
+      ctx.db.insert("recipes", { userId: "a", title: "Чай", description: "", ingredients: ["вода"], steps: ["Свари."], storageId: "" })
+    );
+    const mine = () =>
+      t.run(async (ctx) => (await ctx.db.query("rateLimits").collect()).filter((row) => row.userId === "a").length);
+    await t.action(internal.ai.tagRecipeIngredients, { recipeId, once: true });
+    expect(await mine()).toBe(0);
+    await t.action(internal.ai.tagRecipeIngredients, { recipeId });
+    expect(await mine()).toBe(1);
   });
 });
 
