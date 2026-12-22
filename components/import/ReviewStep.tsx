@@ -12,12 +12,10 @@ import {
   ExternalLink,
   ImageIcon,
   Loader2,
-  Plus,
   RotateCcw,
   Sparkles,
   Trash2,
   Upload,
-  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
@@ -26,23 +24,25 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ListEditor, type Row } from "@/components/ListEditor";
+import { ServingsInput } from "@/components/ServingsInput";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { compressImage } from "@/lib/image-utils";
+import { uploadImage } from "@/lib/upload-image";
+import { sourceHost } from "@/lib/source-url";
+import { offerInstallSoon } from "@/lib/install-offer";
 import { PREDEFINED_TAGS, RECIPE_LIMITS } from "@/lib/constants";
 import { cn, pluralize, scrollBehavior } from "@/lib/utils";
 import { DIFFICULTIES, difficultyLabel, tagLabel, visibilityHint } from "@/lib/labels";
 import { FormSection, type SectionMeta } from "./FormSection";
 import {
   errorMessage,
-  hostname,
-  newRow,
   type Difficulty,
   type EditableDraft,
   type Editor,
   type ImageState,
-  type Row,
 } from "./lib";
 
 type Props = {
@@ -83,7 +83,7 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
     photo: {
       id: "section-photo",
       title: "Снимка",
-      description: "По желание, но със снимка рецептата се забелязва.",
+      description: "Със снимка рецептата се забелязва.",
       status: image.kind === "none" ? "optional" : "done",
     },
     ingredients: {
@@ -137,14 +137,18 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
       return !Number.isFinite(n) || n < min || n > max;
     };
     const L = RECIPE_LIMITS;
-    const numberError = badNumber(form.cookingTime, 1, L.cookingTime)
-      ? { id: "import-time", message: `Времето трябва да е между 1 и ${L.cookingTime} минути.` }
-      : badNumber(form.calories, 0, L.calories)
-        ? { id: "import-calories", message: `Калориите трябва да са между 0 и ${L.calories}.` }
-        : null;
+    const numberError = badNumber(form.servings, 1, L.servings)
+      ? { id: "import-servings", message: `Рецептата може да е за 1 до ${L.servings} души.` }
+      : badNumber(form.cookingTime, 1, L.cookingTime)
+        ? { id: "import-time", message: `Времето трябва да е между 1 и ${L.cookingTime} минути.` }
+        : badNumber(form.calories, 0, L.calories)
+          ? { id: "import-calories", message: `Калориите трябва да са между 0 и ${L.calories}.` }
+          : null;
     if (!firstError && numberError) {
       toast.error(numberError.message);
-      document.getElementById(numberError.id)?.focus();
+      if (numberError.id !== "import-servings") setExtrasOpen(true);
+      // After the closed section has opened
+      setTimeout(() => document.getElementById(numberError.id)?.focus());
       return;
     }
     if (firstError) {
@@ -172,6 +176,9 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
         steps: form.steps.map((r) => r.value.trim()).filter(Boolean),
         cookingTime: toNumber(form.cookingTime),
         calories: toNumber(form.calories),
+        servings: toNumber(form.servings),
+        sourceUrl: draft.sourceUrl ?? editor.result.contextUrl,
+        draftId: editor.draftId,
         difficulty: form.difficulty || undefined,
         tags: form.tags,
         isPublic: form.isPublic,
@@ -180,6 +187,7 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
       });
 
       onSaved();
+      offerInstallSoon();
       const href = `/recipe/${recipeId}`;
       toast.success("Запазена в готварската ти книга", {
         description:
@@ -235,17 +243,15 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
       </FormSection>
 
       <FormSection meta={sections.ingredients} index={2}>
-        {draft.servings ? (
-          <p className="mb-3 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Users className="h-3.5 w-3.5" />
-            Според източника стига за {draft.servings} {draft.servings === 1 ? "човек" : "души"}.
-          </p>
-        ) : null}
+        <ServingsInput
+          id="import-servings"
+          value={form.servings}
+          onChange={(servings) => setForm({ servings })}
+        />
         <ListEditor
+          kind="ingredients"
           rows={form.ingredients}
           onRowsChange={(ingredients) => setForm({ ingredients })}
-          placeholder="напр. 200 г спагети…"
-          copy={{ item: "Съставка", add: "Добави съставка" }}
           errorId={showErrors && errors.ingredients ? "import-ingredients-error" : undefined}
         />
         {showErrors && errors.ingredients && (
@@ -255,11 +261,9 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
 
       <FormSection meta={sections.steps} index={3}>
         <ListEditor
+          kind="steps"
           rows={form.steps}
           onRowsChange={(steps) => setForm({ steps })}
-          placeholder="напр. Сложи голяма тенджера с подсолена вода да заври…"
-          copy={{ item: "Стъпка", add: "Добави стъпка" }}
-          multiline
           errorId={showErrors && errors.steps ? "import-steps-error" : undefined}
         />
         {showErrors && errors.steps && <FieldError id="import-steps-error">{errors.steps}</FieldError>}
@@ -291,22 +295,6 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
       </div>
     </div>
   );
-}
-
-async function uploadImage(
-  file: File,
-  generateUploadUrl: () => Promise<string>
-): Promise<Id<"_storage">> {
-  // Already compressed (and so checked) when it was picked
-  const postUrl = await generateUploadUrl();
-  const response = await fetch(postUrl, {
-    method: "POST",
-    headers: { "Content-Type": file.type },
-    body: file,
-  });
-  if (!response.ok) throw new Error("Upload failed");
-  const { storageId } = await response.json();
-  return storageId as Id<"_storage">;
 }
 
 function FieldError({ id, children }: { id: string; children: React.ReactNode }) {
@@ -352,7 +340,7 @@ function ProvenanceBanner({ editor }: { editor: Editor }) {
             rel="noopener noreferrer"
             className="inline-flex min-w-0 items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
           >
-            <span className="truncate">{hostname(source)}</span>
+            <span className="truncate">{sourceHost(source)}</span>
             <ExternalLink className="h-3 w-3 shrink-0" />
           </a>
         )}
@@ -487,131 +475,6 @@ function PhotoEditor({
           />
         </div>
       )}
-    </div>
-  );
-}
-
-// --- Lists -------------------------------------------------------------------
-
-function ListEditor({
-  rows,
-  onRowsChange,
-  placeholder,
-  copy,
-  multiline,
-  errorId,
-}: {
-  rows: Row[];
-  onRowsChange: (rows: Row[]) => void;
-  placeholder: string;
-  /** "Съставка 3" names a row; "Добави съставка" adds one. */
-  copy: { item: string; add: string };
-  multiline?: boolean;
-  /** Set when the list is invalid; links each row to the error message. */
-  errorId?: string;
-}) {
-  const refs = useRef(new Map<number, HTMLTextAreaElement | HTMLInputElement>());
-  const focus = (id: number) => requestAnimationFrame(() => refs.current.get(id)?.focus());
-
-  const update = (id: number, value: string) =>
-    onRowsChange(rows.map((r) => (r.id === id ? { ...r, value } : r)));
-
-  const insertAfter = (index: number, values: string[] = [""]) => {
-    const added = values.map((v) => newRow(v));
-    onRowsChange([...rows.slice(0, index + 1), ...added, ...rows.slice(index + 1)]);
-    focus(added[added.length - 1].id);
-  };
-
-  const remove = (index: number) => {
-    const next = rows.filter((_, i) => i !== index);
-    onRowsChange(next.length ? next : [newRow()]);
-  };
-
-  const onKeyDown = (e: React.KeyboardEvent, index: number, row: Row) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      insertAfter(index);
-    } else if (e.key === "Backspace" && row.value === "" && rows.length > 1) {
-      e.preventDefault();
-      remove(index);
-      focus(rows[index > 0 ? index - 1 : 1].id);
-    }
-  };
-
-  // Pasting several lines fills several rows
-  const onPaste = (e: React.ClipboardEvent, index: number, row: Row) => {
-    const lines = e.clipboardData
-      .getData("text")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length < 2) return;
-    e.preventDefault();
-    const [first, ...rest] = lines;
-    const withFirst = rows.map((r) => (r.id === row.id ? { ...r, value: (r.value + " " + first).trim() } : r));
-    const added = rest.map((v) => newRow(v));
-    onRowsChange([...withFirst.slice(0, index + 1), ...added, ...withFirst.slice(index + 1)]);
-  };
-
-  return (
-    <div className="space-y-2">
-      {rows.map((row, index) => {
-        const shared = {
-          value: row.value,
-          placeholder,
-          "aria-label": `${copy.item} ${index + 1}`,
-          "aria-invalid": errorId ? true : undefined,
-          "aria-describedby": errorId,
-          onChange: (e: React.ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => update(row.id, e.target.value),
-          onKeyDown: (e: React.KeyboardEvent) => onKeyDown(e, index, row),
-          onPaste: (e: React.ClipboardEvent) => onPaste(e, index, row),
-        };
-        return (
-          <div key={row.id} className="group flex items-start gap-2">
-            <span className="mt-2 w-6 shrink-0 text-right text-sm font-medium text-muted-foreground">
-              {index + 1}.
-            </span>
-            {multiline ? (
-              <Textarea
-                {...shared}
-                ref={(el) => {
-                  if (el) refs.current.set(row.id, el);
-                  else refs.current.delete(row.id);
-                }}
-                className="min-h-10 flex-1 resize-none"
-              />
-            ) : (
-              <Input
-                {...shared}
-                ref={(el) => {
-                  if (el) refs.current.set(row.id, el);
-                  else refs.current.delete(row.id);
-                }}
-                className="flex-1"
-              />
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={`Махни ${copy.item.toLowerCase()} ${index + 1}`}
-              className="shrink-0 text-muted-foreground hover:text-destructive"
-              onClick={() => remove(index)}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </div>
-        );
-      })}
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        className="w-full border border-dashed text-muted-foreground"
-        onClick={() => insertAfter(rows.length - 1)}
-      >
-        <Plus className="h-4 w-4" /> {copy.add}
-      </Button>
     </div>
   );
 }

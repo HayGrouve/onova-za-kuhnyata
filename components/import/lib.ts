@@ -1,11 +1,11 @@
 // Smart Import: shared types and helpers.
-import { ConvexError } from "convex/values";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { RecipeDraft } from "@/convex/importRecipe";
+import { newRow, toRows, type Row } from "@/components/ListEditor";
+import { errorText } from "@/lib/error-text";
+import { newDraftId } from "@/lib/draft-id";
 
 export type SourceKind = "link" | "text" | "photo";
-
-export type Row = { id: number; value: string };
 
 export type Difficulty = "Easy" | "Medium" | "Hard";
 
@@ -17,6 +17,7 @@ export type EditableDraft = {
   steps: Row[];
   cookingTime: string;
   calories: string;
+  servings: string;
   difficulty: Difficulty | "";
   tags: string[];
   isPublic: boolean;
@@ -42,23 +43,22 @@ export type Editor = {
   result: ImportResult;
   form: EditableDraft;
   image: ImageState;
+  /** Sent with every save of this draft; see lib/draft-id.ts. */
+  draftId: string;
 };
-
-let nextRowId = 1;
-export const newRow = (value = ""): Row => ({ id: nextRowId++, value });
 
 export function toEditor(result: ImportResult): Editor {
   const { draft } = result;
-  const rows = (list: string[]) => (list.length ? list.map((v) => newRow(v)) : [newRow()]);
   return {
     result,
     form: {
       title: draft.title,
       description: draft.description,
-      ingredients: rows(draft.ingredients),
-      steps: rows(draft.steps),
+      ingredients: toRows(draft.ingredients),
+      steps: toRows(draft.steps),
       cookingTime: draft.cookingTime ? String(draft.cookingTime) : "",
       calories: draft.calories ? String(draft.calories) : "",
+      servings: draft.servings ? String(draft.servings) : "",
       difficulty: draft.difficulty ?? "",
       tags: draft.tags,
       isPublic: true,
@@ -70,13 +70,11 @@ export function toEditor(result: ImportResult): Editor {
       : draft.imageUrl
         ? { kind: "remote", url: draft.imageUrl }
         : { kind: "none" },
+    draftId: newDraftId(),
   };
 }
 
-export function errorMessage(error: unknown): string {
-  if (error instanceof ConvexError && typeof error.data === "string") return error.data;
-  return "Нещо се обърка. Опитай пак.";
-}
+export const errorMessage = (error: unknown) => errorText(error);
 
 /** "Твърде често. Изчакай 12 секунди." (convex/rateLimit.ts) -> 12 */
 export function rateLimitSeconds(message: string): number | null {
@@ -90,14 +88,6 @@ export function rateLimitSeconds(message: string): number | null {
 /** The link couldn't be read, but the text of the page could be pasted. */
 export function suggestsPastingText(message: string): boolean {
   return /текста на рецептата|^Няма рецепта|copy(ing)? the recipe text|paste the recipe text|No recipe found/i.test(message);
-}
-
-export function hostname(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
 }
 
 export function looksLikeUrl(text: string): boolean {
@@ -165,6 +155,9 @@ export function loadSession(): SessionState | null {
       const fresh = (rows: Row[]) => rows.map((r) => newRow(r.value));
       state.editor.form.ingredients = fresh(state.editor.form.ingredients);
       state.editor.form.steps = fresh(state.editor.form.steps);
+      // Drafts stored before these existed
+      state.editor.form.servings ??= "";
+      state.editor.draftId ??= newDraftId();
     }
     return state;
   } catch {

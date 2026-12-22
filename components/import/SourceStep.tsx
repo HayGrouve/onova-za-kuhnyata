@@ -22,7 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn, hasFinePointer } from "@/lib/utils";
-import { EXAMPLE_CAPTION, hostname, looksLikeUrl, suggestsPastingText, type SourceKind } from "./lib";
+import { sourceHost } from "@/lib/source-url";
+import { EXAMPLE_CAPTION, looksLikeUrl, suggestsPastingText, type SourceKind } from "./lib";
 
 export type SourceError = { kind: SourceKind; message: string };
 
@@ -226,7 +227,7 @@ function TextSource({ text, onTextChange, textContextUrl, onTextContextUrlChange
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-medium underline underline-offset-4"
             >
-              {hostname(textContextUrl)} <ExternalLink className="h-3 w-3" />
+              {sourceHost(textContextUrl)} <ExternalLink className="h-3 w-3" />
             </a>
             , копирай съставките и стъпките и ги постави отдолу.
           </p>

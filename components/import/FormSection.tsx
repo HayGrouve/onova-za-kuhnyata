@@ -1,8 +1,7 @@
 "use client";
 
-// numbered section card with completion state. Mirrors the
-// (non-exported) FormSection/StatusBadge in app/create/page.tsx; a real
-// version would share one component.
+// Numbered section card with completion state, used by the recipe form and
+// the import review.
 import { Check, ChevronDown } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
@@ -49,7 +48,10 @@ export function FormSection({
         <h2 className="font-semibold leading-7">
           {meta.title}
           {meta.status === "optional" && (
-            <span className="ml-2 text-xs font-normal text-muted-foreground">По желание</span>
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              <span className="sr-only">, </span>
+              По желание
+            </span>
           )}
         </h2>
         <p className="text-sm text-muted-foreground">

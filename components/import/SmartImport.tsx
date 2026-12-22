@@ -8,6 +8,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { RecipeDraft } from "@/convex/importRecipe";
 import { compressImage } from "@/lib/image-utils";
+import { uploadImage } from "@/lib/upload-image";
 import { SourceStep, type SourceError } from "./SourceStep";
 import { WorkingState, type WorkingStage } from "./WorkingState";
 import { ReviewStep } from "./ReviewStep";
@@ -73,6 +74,7 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
   useEffect(() => {
     // One-time sync from sessionStorage, which the server render can't see
     const restored = loadSession();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setHydrated(true);
     if (!restored) return;
     if (!initialUrl && !initialText) {
@@ -117,14 +119,7 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
         if (!photo) return;
         // Keep enough resolution for small print on a cookbook page
         const file = await compressImage(photo.file, 1600, 0.85).catch(() => photo.file);
-        const postUrl = await generateUploadUrl();
-        const response = await fetch(postUrl, {
-          method: "POST",
-          headers: { "Content-Type": file.type },
-          body: file,
-        });
-        if (!response.ok) throw new Error("Upload failed");
-        const { storageId } = (await response.json()) as { storageId: Id<"_storage"> };
+        const storageId = await uploadImage(file, generateUploadUrl);
         if (stale()) return;
         setPhase({ name: "working", kind, stage: "reading" });
         draft = await fromPhoto({ storageId });

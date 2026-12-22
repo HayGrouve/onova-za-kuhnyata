@@ -1,8 +1,7 @@
 "use client";
 
-import { useState, useRef, useEffect, useId, Suspense } from "react";
+import { useState, useRef, useEffect, Suspense } from "react";
 import { useConvex, useMutation, useQuery } from "convex/react";
-import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLeaveGuard } from "@/hooks/use-leave-guard";
@@ -16,35 +15,15 @@ import { Badge } from "@/components/ui/badge";
 import {
   X,
   Upload,
-  Plus,
   Trash2,
   CheckCircle2,
   Check,
   Loader2,
-  ChevronDown,
   ChevronsUpDown,
-  GripVertical,
   Sparkles,
   ArrowLeft,
 } from "lucide-react";
 import Link from "next/link";
-import {
-  DndContext,
-  closestCenter,
-  KeyboardSensor,
-  PointerSensor,
-  useSensor,
-  useSensors,
-  DragEndEvent,
-} from "@dnd-kit/core";
-import {
-  arrayMove,
-  SortableContext,
-  sortableKeyboardCoordinates,
-  verticalListSortingStrategy,
-  useSortable,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import {
   Select,
   SelectContent,
@@ -67,7 +46,7 @@ import {
 } from "@/components/ui/popover";
 import Image from "next/image";
 import { toast } from "sonner";
-import { useForm, useFieldArray, useWatch, UseFormReturn } from "react-hook-form";
+import { useForm, useWatch, UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { recipeSchema, RecipeFormValues } from "@/lib/validations";
 import {
@@ -80,7 +59,15 @@ import {
   FormDescription,
 } from "@/components/ui/form";
 
+import { FormSection, StatusBadge, type SectionMeta } from "@/components/import/FormSection";
+import { ListEditor, toRows, type ListKind } from "@/components/ListEditor";
+import { ServingsInput } from "@/components/ServingsInput";
+import { newDraftId } from "@/lib/draft-id";
+import { errorText } from "@/lib/error-text";
 import { compressImage } from "@/lib/image-utils";
+import { offerInstallSoon } from "@/lib/install-offer";
+import { sourceHost } from "@/lib/source-url";
+import { uploadImage } from "@/lib/upload-image";
 import { PREDEFINED_TAGS } from "@/lib/constants";
 import { cn, hasFinePointer, pluralize, scrollBehavior } from "@/lib/utils";
 import { DIFFICULTIES, difficultyLabel, tagLabel, visibilityHint } from "@/lib/labels";
@@ -94,12 +81,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-
 // --- Form Sections ---
 
 type SectionFormProps = { form: UseFormReturn<RecipeFormValues> };
@@ -135,10 +116,12 @@ function BasicsFields({ form }: SectionFormProps) {
         name="description"
         render={({ field }) => (
           <FormItem>
-            <FormLabel>Описание</FormLabel>
+            <FormLabel>
+              Описание <span className="font-normal text-muted-foreground">(по желание)</span>
+            </FormLabel>
             <FormControl>
               <Textarea
-                placeholder="Кратко описание на ястието…"
+                placeholder="Едно-две изречения за ястието…"
                 {...field}
               />
             </FormControl>
@@ -153,10 +136,14 @@ function BasicsFields({ form }: SectionFormProps) {
 
 function PhotoField({
   imagePreview,
+  preparing,
   onImageChange,
+  onRemove,
 }: {
   imagePreview: string | null;
-  onImageChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  preparing: boolean;
+  onImageChange: (file: File) => void;
+  onRemove: () => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -166,9 +153,15 @@ function PhotoField({
         type="button"
         className="group flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 transition-colors hover:bg-accent/50"
         onClick={() => fileInputRef.current?.click()}
-        aria-label={imagePreview ? "Смени снимката" : undefined}
+        disabled={preparing}
+        aria-label={imagePreview && !preparing ? "Смени снимката" : undefined}
       >
-        {imagePreview ? (
+        {preparing ? (
+          <span className="block space-y-2 text-center text-muted-foreground">
+            <Loader2 className="mx-auto h-10 w-10 animate-spin" />
+            <span className="block">Подготвям снимката…</span>
+          </span>
+        ) : imagePreview ? (
           <span className="relative block aspect-video w-full max-w-sm overflow-hidden rounded-md">
             <Image
               src={imagePreview}
@@ -185,16 +178,26 @@ function PhotoField({
           <span className="block space-y-2 text-center text-muted-foreground">
             <Upload className="mx-auto h-10 w-10" />
             <span className="block">Избери снимка</span>
-            <span className="block text-xs">PNG, JPG или WEBP, до 5&nbsp;MB</span>
           </span>
         )}
       </button>
+      {imagePreview && !preparing && (
+        <Button type="button" variant="ghost" className="mt-2 h-11 text-muted-foreground" onClick={onRemove}>
+          <Trash2 /> Махни снимката
+        </Button>
+      )}
       <Input
         ref={fileInputRef}
         type="file"
         className="hidden"
-        accept="image/png, image/jpeg, image/jpg, image/webp"
-        onChange={onImageChange}
+        aria-label="Снимка на ястието"
+        accept="image/*"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          // So picking the same file again still counts as a change
+          e.target.value = "";
+          if (file) onImageChange(file);
+        }}
       />
     </div>
   );
@@ -373,292 +376,37 @@ function ExtrasFields({ form }: SectionFormProps) {
   );
 }
 
-interface SortableRowProps {
-  id: string;
-  /** Accessible name for the drag handle, e.g. "Премести съставка 3". */
-  handleLabel: string;
-  children: React.ReactNode;
-}
-
-function SortableRow({ id, handleLabel, children }: SortableRowProps) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    zIndex: isDragging ? 10 : 1,
-    position: isDragging ? ("relative" as const) : undefined,
-  };
-
+function ListField({ form, name }: SectionFormProps & { name: ListKind }) {
+  const id = `${name}-error`;
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className={cn("flex items-start gap-2", isDragging && "select-none opacity-50")}
-    >
-      <div
-        {...attributes}
-        {...listeners}
-        aria-label={handleLabel}
-        className="mt-3 rounded p-1 text-muted-foreground cursor-grab hover:text-foreground active:cursor-grabbing touch-none"
-      >
-        <GripVertical className="w-4 h-4" />
-      </div>
-      {children}
-    </div>
-  );
-}
-
-/** Each list's own words; Bulgarian nouns don't take an English plural "s". */
-interface ListCopy {
-  empty: string;
-  add: string;
-  hint: string;
-  item: (n: number) => string;
-  reorder: (n: number) => string;
-  remove: (n: number) => string;
-}
-
-const INGREDIENT_COPY: ListCopy = {
-  empty: "Още няма съставки.",
-  add: "Добави съставка",
-  hint: "Enter добавя следваща съставка. Влачи дръжката, за да пренаредиш.",
-  item: (n) => `Съставка ${n}`,
-  reorder: (n) => `Премести съставка ${n}`,
-  remove: (n) => `Махни съставка ${n}`,
-};
-
-const STEP_COPY: ListCopy = {
-  empty: "Още няма стъпки.",
-  add: "Добави стъпка",
-  hint: "Enter добавя следваща стъпка. Влачи дръжката, за да пренаредиш.",
-  item: (n) => `Стъпка ${n}`,
-  reorder: (n) => `Премести стъпка ${n}`,
-  remove: (n) => `Махни стъпка ${n}`,
-};
-
-interface ListSectionProps {
-  form: UseFormReturn<RecipeFormValues>;
-  name: "ingredients" | "steps";
-  placeholder: string;
-  copy: ListCopy;
-}
-
-function ListSection({
-  form,
-  name,
-  placeholder,
-  copy,
-}: ListSectionProps) {
-  // Stable id so dnd-kit's aria ids match between server and client render
-  const dndId = useId();
-  const { fields, append, remove, move } = useFieldArray({
-    control: form.control,
-    name: name,
-  });
-
-  const sensors = useSensors(
-    useSensor(PointerSensor),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    })
-  );
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-
-    if (over && active.id !== over.id) {
-      const oldIndex = fields.findIndex((field) => field.id === active.id);
-      const newIndex = fields.findIndex((field) => field.id === over.id);
-
-      if (oldIndex !== -1 && newIndex !== -1) {
-        move(oldIndex, newIndex);
-      }
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      append({ value: "" });
-    }
-  };
-
-  return (
-    <div className="space-y-3">
-      <DndContext
-        id={dndId}
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        onDragEnd={handleDragEnd}
-      >
-        <SortableContext items={fields} strategy={verticalListSortingStrategy}>
-          <div className="space-y-3">
-            {fields.length === 0 && (
-              <div className="text-center py-8 text-muted-foreground bg-muted/30 rounded-lg border-2 border-dashed">
-                {copy.empty}
-              </div>
+    <FormField
+      control={form.control}
+      name={name}
+      render={({ field }) => {
+        const error = form.formState.errors[name];
+        return (
+          <div>
+            <ListEditor
+              kind={name}
+              rows={field.value}
+              onRowsChange={field.onChange}
+              onBlur={field.onBlur}
+              errorId={error?.message ? id : undefined}
+              rowErrors={field.value.map((_, i) => error?.[i]?.value?.message)}
+            />
+            {error?.message && (
+              <p id={id} className="mt-2 text-sm text-destructive">
+                {error.message}
+              </p>
             )}
-            {fields.map((field, index) => (
-              <SortableRow
-                key={field.id}
-                id={field.id}
-                handleLabel={copy.reorder(index + 1)}
-              >
-                <span className="mt-3 text-sm font-medium text-muted-foreground w-6 text-center">
-                  {index + 1}.
-                </span>
-                <FormField
-                  control={form.control}
-                  name={`${name}.${index}.value`}
-                  render={({ field }) => (
-                    <FormItem className="flex-1">
-                      <FormControl>
-                        <Textarea
-                          {...field}
-                          aria-label={copy.item(index + 1)}
-                          placeholder={placeholder}
-                          className="min-h-12 resize-y"
-                          onKeyDown={handleKeyDown}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => remove(index)}
-                  className="mt-1 text-muted-foreground hover:text-destructive"
-                  type="button"
-                  aria-label={copy.remove(index + 1)}
-                >
-                  <Trash2 className="w-4 h-4" />
-                </Button>
-              </SortableRow>
-            ))}
           </div>
-        </SortableContext>
-      </DndContext>
-      <FormMessage>{form.formState.errors[name]?.message}</FormMessage>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="w-full border border-dashed text-muted-foreground"
-        onClick={() => append({ value: "" })}
-        type="button"
-      >
-        <Plus className="w-4 h-4 mr-2" /> {copy.add}
-      </Button>
-      <p className="text-xs text-muted-foreground">
-        {copy.hint}
-      </p>
-    </div>
+        );
+      }}
+    />
   );
 }
 
-// --- Section shell & progress nav ---
-
-type SectionStatus = "done" | "todo" | "optional";
-
-interface SectionMeta {
-  id: string;
-  title: string;
-  description: string;
-  status: SectionStatus;
-}
-
-function StatusBadge({ index, status }: { index: number; status: SectionStatus }) {
-  return (
-    <span
-      className={cn(
-        "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold transition-colors",
-        status === "done" && "bg-primary text-primary-foreground",
-        status === "todo" && "border-2 border-muted-foreground/30 text-muted-foreground",
-        status === "optional" && "border-2 border-dashed border-muted-foreground/30 text-muted-foreground"
-      )}
-    >
-      {status === "done" ? <Check className="h-4 w-4" /> : index + 1}
-    </span>
-  );
-}
-
-function FormSection({
-  meta,
-  index,
-  children,
-  collapsible,
-}: {
-  meta: SectionMeta;
-  index: number;
-  children: React.ReactNode;
-  collapsible?: {
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-    summary: string;
-  };
-}) {
-  const header = (
-    <div className="flex items-start gap-3">
-      <StatusBadge index={index} status={meta.status} />
-      <div className="min-w-0 flex-1">
-        <h2 className="font-semibold leading-7">
-          {meta.title}
-          {meta.status === "optional" && (
-            <span className="ml-2 text-xs font-normal text-muted-foreground">
-              <span className="sr-only">, </span>
-              По желание
-            </span>
-          )}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          {collapsible && !collapsible.open ? collapsible.summary : meta.description}
-        </p>
-      </div>
-      {collapsible && (
-        <ChevronDown
-          className={cn(
-            "mt-1.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform",
-            collapsible.open && "rotate-180"
-          )}
-        />
-      )}
-    </div>
-  );
-
-  return (
-    <section
-      id={meta.id}
-      className="scroll-mt-24 rounded-xl border bg-card shadow-xs"
-    >
-      {collapsible ? (
-        <Collapsible open={collapsible.open} onOpenChange={collapsible.onOpenChange}>
-          <CollapsibleTrigger asChild>
-            <button type="button" className="w-full p-4 md:p-6 text-left">
-              {header}
-            </button>
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="px-4 pb-4 md:px-6 md:pb-6 md:pl-16">{children}</div>
-          </CollapsibleContent>
-        </Collapsible>
-      ) : (
-        <>
-          <div className="p-4 md:p-6 pb-4 md:pb-4">{header}</div>
-          <div className="px-4 pb-4 md:px-6 md:pb-6 md:pl-16">{children}</div>
-        </>
-      )}
-    </section>
-  );
-}
+// --- Progress nav ---
 
 function SectionNav({
   sections,
@@ -724,24 +472,35 @@ function CreateRecipeContent() {
   );
 
   // State
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [image, setImage] = useState<{ file: File; previewUrl: string } | null>(null);
+  const [preparingImage, setPreparingImage] = useState(false);
+  // Editing: what the saved recipe has and this save takes away
+  const [photoRemoved, setPhotoRemoved] = useState(false);
+  const [sourceRemoved, setSourceRemoved] = useState(false);
+  const imagePreview = image?.previewUrl ?? (photoRemoved ? null : (existingRecipe?.imageUrl ?? null));
+  // One per open form, so trying a failed save again can't make a second recipe
+  const [draftId] = useState(newDraftId);
+  // The photo already sent, so trying again doesn't send it twice
+  const uploaded = useRef<{ file: File; storageId: Id<"_storage"> } | null>(null);
 
+  const [emptyLists] = useState(() => ({ ingredients: toRows([]), steps: toRows([]) }));
   const form = useForm<RecipeFormValues>({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     resolver: zodResolver(recipeSchema) as any,
     defaultValues: {
       title: "",
       description: "",
-      ingredients: [{ value: "" }],
-      steps: [{ value: "" }],
+      ...emptyLists,
       tags: [],
       isPublic: true,
       cookingTime: undefined,
       calories: undefined,
+      servings: undefined,
       difficulty: undefined,
     },
     mode: "onTouched",
+    // handleSave goes to the first problem itself; it may be in a closed section
+    shouldFocusError: false,
   });
 
   // Load the recipe into the form once. Later live updates (a save from
@@ -756,8 +515,8 @@ function CreateRecipeContent() {
       form.reset({
         title: existingRecipe.title,
         description: existingRecipe.description,
-        ingredients: existingRecipe.ingredients.map((i) => ({ value: i })),
-        steps: existingRecipe.steps.map((s) => ({ value: s })),
+        ingredients: toRows(existingRecipe.ingredients),
+        steps: toRows(existingRecipe.steps),
         tags: existingRecipe.tags || [],
         isPublic: existingRecipe.isPublic || false,
         cookingTime: existingRecipe.cookingTime,
@@ -767,53 +526,35 @@ function CreateRecipeContent() {
           | "Hard"
           | undefined,
         calories: existingRecipe.calories,
+        servings: existingRecipe.servings,
       });
-
-      if (existingRecipe.imageUrl && existingRecipe.imageUrl !== imagePreview) {
-        // We use a timeout to push this to the next tick, avoiding the synchronous setState warning
-        setTimeout(() => setImagePreview(existingRecipe.imageUrl), 0);
-      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existingRecipe, form]);
 
-  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      // Validate file type
-      const validTypes = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
-      if (!validTypes.includes(file.type)) {
-        showAlert(
-          "Този вид файл не става",
-          "Избери снимка PNG, JPEG или WEBP."
-        );
-        e.target.value = ""; // Reset input
-        return;
-      }
+  useEffect(() => {
+    const url = image?.previewUrl;
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [image]);
 
-      // Validate file size (max 5MB)
-      if (file.size > 5 * 1024 * 1024) {
-        showAlert("Файлът е твърде голям", "Избери снимка под 5\u00A0MB.");
-        e.target.value = ""; // Reset input
-        return;
-      }
-
-      try {
-        const compressed = await compressImage(file);
-        setImageFile(compressed);
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          setImagePreview(reader.result as string);
-        };
-        reader.readAsDataURL(compressed);
-      } catch (error) {
-        // Compression decodes the image, so failing here means the file isn't
-        // a readable image (e.g. a renamed text file); don't upload it
-        console.warn("Image compression failed:", error);
-        showAlert("Не успях да прочета снимката", "Избери друга снимка PNG, JPEG или WEBP.");
-        e.target.value = "";
-      }
+  const handleImageChange = async (file: File) => {
+    setPreparingImage(true);
+    try {
+      const compressed = await compressImage(file);
+      setImage({ file: compressed, previewUrl: URL.createObjectURL(compressed) });
+    } catch (error) {
+      // Not an image this browser can read, e.g. a renamed text file or HEIC
+      console.warn("Image compression failed:", error);
+      showAlert("Не успях да прочета снимката", "Избери друга, най-добре JPG или PNG.");
+    } finally {
+      setPreparingImage(false);
     }
+  };
+
+  const removeImage = () => {
+    setImage(null);
+    setPhotoRemoved(true);
   };
 
   const showAlert = (title: string, message: string) => {
@@ -828,7 +569,7 @@ function CreateRecipeContent() {
   // errors, so the form counts a failed save as a success too.
   const [saved, setSaved] = useState(false);
   const { isDirty } = form.formState;
-  const hasUnsavedChanges = (isDirty || imageFile !== null) && !saved;
+  const hasUnsavedChanges = (isDirty || image !== null || photoRemoved || sourceRemoved) && !saved;
   const [confirmLeave, setConfirmLeave] = useState(false);
   // What "Изхвърли" does: go back (Cancel, Back button) or follow the clicked link
   const discardRef = useRef<() => void>(() => {});
@@ -853,36 +594,28 @@ function CreateRecipeContent() {
       .getElementById(id)
       ?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
 
-  // Blank rows (e.g. left behind by pressing Enter) shouldn't block saving
-  const pruneEmptyRows = () => {
-    (["ingredients", "steps"] as const).forEach((name) => {
-      const rows = form.getValues(name) ?? [];
-      const filled = rows.filter((r) => r.value.trim() !== "");
-      if (filled.length !== rows.length) {
-        form.setValue(name, filled.length > 0 ? filled : [{ value: "" }]);
-      }
-    });
-  };
-
   const handleSave = (e?: React.FormEvent) => {
     e?.preventDefault();
-    pruneEmptyRows();
-    if (!imagePreview && !editId) {
-      showAlert("Трябва снимка", "Добави снимка на ястието, за да запазиш рецептата.");
-      scrollToSection("section-photo");
-      document
-        .querySelector<HTMLElement>("#section-photo button")
-        ?.focus({ preventScroll: true });
-      // Still validate so all other errors are shown at once
-      form.trigger();
-      return;
-    }
     form.handleSubmit(onSubmit, (errors) => {
+      const extrasError = errors.cookingTime || errors.calories || errors.difficulty || errors.tags;
+      const section =
+        errors.title || errors.description
+          ? "section-basics"
+          : errors.servings || errors.ingredients
+            ? "section-ingredients"
+            : errors.steps
+              ? "section-steps"
+              : "section-extras";
       // Extras is collapsible; open it if the problem is in there
-      if (errors.cookingTime || errors.calories || errors.difficulty || errors.tags) {
-        setExtrasOpen(true);
-      }
+      if (extrasError) setExtrasOpen(true);
       toast.error("Поправи отбелязаните полета.");
+      // After the errors are on the page
+      setTimeout(() => {
+        scrollToSection(section);
+        document
+          .querySelector<HTMLElement>(`#${section} [aria-invalid="true"]`)
+          ?.focus({ preventScroll: true });
+      });
     })();
   };
 
@@ -903,48 +636,36 @@ function CreateRecipeContent() {
     // through), so retrying can't create a duplicate.
     const slowSave = setTimeout(() => {
       toast.info("Още запазвам…", {
-        description: "Отнема повече от обикновено. Провери връзката си; промените ти са запазени тук.",
+        description: "Отнема повече от обикновено. Провери връзката. Промените ти са тук.",
       });
     }, 15_000);
     try {
-      let storageId = existingRecipe?.storageId;
-
-      if (imageFile) {
-        const postUrl = await generateUploadUrl();
-        const result = await fetch(postUrl, {
-          method: "POST",
-          headers: { "Content-Type": imageFile.type },
-          body: imageFile,
-        });
-        const json = await result.json();
-        storageId = json.storageId;
+      let storageId: Id<"_storage"> | undefined;
+      if (image) {
+        if (uploaded.current?.file !== image.file) {
+          uploaded.current = {
+            file: image.file,
+            storageId: await uploadImage(image.file, generateUploadUrl),
+          };
+        }
+        storageId = uploaded.current.storageId;
       }
 
-      if (!storageId && !editId) {
-        submitting.current = false;
-        showAlert("Трябва снимка", "Добави снимка на ястието, за да запазиш рецептата.");
-        return;
-      }
-
-      const cleanIngredients = data.ingredients
-        .map((i) => i.value)
-        .filter((i) => i.trim() !== "");
-      const cleanSteps = data.steps
-        .map((s) => s.value)
-        .filter((s) => s.trim() !== "");
-
+      // Blank rows (e.g. left behind by pressing Enter) aren't saved
+      const lines = (rows: RecipeFormValues["steps"]) =>
+        rows.map((row) => row.value.trim()).filter(Boolean);
       const recipeData = {
         title: data.title,
         description: data.description,
-        ingredients: cleanIngredients,
-        steps: cleanSteps,
-        storageId: storageId!,
+        ingredients: lines(data.ingredients),
+        steps: lines(data.steps),
         format: "image",
         tags: data.tags,
         isPublic: data.isPublic,
         cookingTime: data.cookingTime,
         difficulty: data.difficulty,
         calories: data.calories,
+        servings: data.servings ?? null,
       };
 
       let savedId: string;
@@ -952,12 +673,14 @@ function CreateRecipeContent() {
         await updateRecipe({
           id: editId,
           ...recipeData,
-          storageId: imageFile ? storageId : undefined,
+          storageId: storageId ?? (photoRemoved ? "" : undefined),
+          sourceUrl: sourceRemoved ? null : undefined,
           baseVersion: loadedVersion.current,
         });
         savedId = editId;
       } else {
-        savedId = await createRecipe(recipeData);
+        savedId = await createRecipe({ ...recipeData, storageId: storageId ?? "", draftId });
+        offerInstallSoon();
       }
 
       clearTimeout(slowSave);
@@ -971,9 +694,7 @@ function CreateRecipeContent() {
       console.error("Failed to save recipe:", error);
       showAlert(
         "Не успях да запазя рецептата",
-        error instanceof ConvexError && typeof error.data === "string"
-          ? error.data
-          : "Провери връзката си и опитай пак. Промените ти са тук."
+        errorText(error, "Провери връзката и опитай пак. Промените ти са тук.")
       );
     }
   };
@@ -1024,18 +745,14 @@ function CreateRecipeContent() {
     {
       id: "section-basics",
       title: "Основното",
-      description: "Кръсти ястието и го опиши с едно-две изречения.",
-      status:
-        (values.title?.trim().length ?? 0) >= 2 &&
-        (values.description?.trim().length ?? 0) >= 10
-          ? "done"
-          : "todo",
+      description: "Името стига. Едно-две изречения помагат да я познаеш.",
+      status: (values.title?.trim().length ?? 0) >= 2 ? "done" : "todo",
     },
     {
       id: "section-photo",
       title: "Снимка",
       description: "Със снимка рецептата се забелязва.",
-      status: imagePreview ? "done" : "todo",
+      status: imagePreview ? "done" : "optional",
     },
     {
       id: "section-ingredients",
@@ -1085,31 +802,44 @@ function CreateRecipeContent() {
           <form onSubmit={handleSave} className="min-w-0 space-y-4">
             <FormSection meta={basics} index={0}>
               <BasicsFields form={form} />
+              {editId && existingRecipe?.sourceUrl && !sourceRemoved && (
+                <p className="mt-4 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+                  Рецептата е от {sourceHost(existingRecipe.sourceUrl)}
+                  <Button type="button" variant="ghost" className="h-11 px-3" onClick={() => setSourceRemoved(true)}>
+                    Махни връзката
+                  </Button>
+                </p>
+              )}
             </FormSection>
 
             <FormSection meta={photo} index={1}>
               <PhotoField
                 imagePreview={imagePreview}
+                preparing={preparingImage}
                 onImageChange={handleImageChange}
+                onRemove={removeImage}
               />
             </FormSection>
 
             <FormSection meta={ingredients} index={2}>
-              <ListSection
-                form={form}
-                name="ingredients"
-                placeholder="напр. 200 г спагети…"
-                copy={INGREDIENT_COPY}
+              <FormField
+                control={form.control}
+                name="servings"
+                render={({ field, fieldState }) => (
+                  <ServingsInput
+                    id="servings"
+                    value={field.value ?? ""}
+                    onChange={field.onChange}
+                    onBlur={field.onBlur}
+                    error={fieldState.error?.message}
+                  />
+                )}
               />
+              <ListField form={form} name="ingredients" />
             </FormSection>
 
             <FormSection meta={steps} index={3}>
-              <ListSection
-                form={form}
-                name="steps"
-                placeholder="напр. Сложи голяма тенджера с подсолена вода да заври…"
-                copy={STEP_COPY}
-              />
+              <ListField form={form} name="steps" />
             </FormSection>
 
             <FormSection
@@ -1133,7 +863,7 @@ function CreateRecipeContent() {
               >
                 Отказ
               </Button>
-              <Button type="submit" disabled={isSubmitting} className="min-w-32">
+              <Button type="submit" disabled={isSubmitting || preparingImage} className="min-w-32">
                 {isSubmitting ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                 ) : (
