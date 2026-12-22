@@ -15,9 +15,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Authenticated } from "convex/react";
+import { MAX_TIME_ANY } from "@/lib/home-filters";
 import { DIFFICULTIES, difficultyLabel, tagLabel } from "@/lib/labels";
-
-export const MAX_TIME_ANY = 180;
 
 export interface RecipeFiltersProps {
   difficulty: string;

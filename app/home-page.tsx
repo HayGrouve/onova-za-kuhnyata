@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, useEffect, useCallback, useMemo } from "react";
+import { Suspense, useState, useEffect, useMemo, useRef } from "react";
 import {
   Authenticated,
   Unauthenticated,
@@ -15,9 +15,21 @@ import type { FunctionReturnType } from "convex/server";
 import { useUser } from "@clerk/nextjs";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { pluralize } from "@/lib/utils";
-import { difficultyLabel, tagLabel } from "@/lib/labels";
-import { RecipeCard, RecipePhoto, formatMinutes } from "@/components/RecipeCard";
+import { cn, pluralize } from "@/lib/utils";
+import { difficultyLabel, formatMinutes, tagLabel } from "@/lib/labels";
+import { PREDEFINED_TAGS } from "@/lib/constants";
+import { errorText } from "@/lib/error-text";
+import {
+  countFilters,
+  MAX_TIME_ANY,
+  NO_FILTERS,
+  PAGE_SIZE,
+  productList,
+  readFilters,
+  writeFilters,
+  type HomeFilters,
+} from "@/lib/home-filters";
+import { RecipeCard, RecipePhoto } from "@/components/RecipeCard";
 import { RecipeCardSkeleton } from "@/components/RecipeCardSkeleton";
 import {
   ArrowRight,
@@ -33,9 +45,9 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LikeButton } from "@/components/ui/like-button";
-import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import { RecipeFilters, MAX_TIME_ANY } from "@/components/RecipeFilters";
-import { useDebounce } from "@/hooks/use-debounce";
+import { useSearchParams } from "next/navigation";
+import { RecipeFilters } from "@/components/RecipeFilters";
+import { toast } from "sonner";
 import {
   Sheet,
   SheetContent,
@@ -44,149 +56,155 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 
-const PAGE_SIZE = 24;
+// Filtered pages can come back short or empty while there are more, so keep
+// asking until there's something to look at, up to a point
+const ENOUGH_RESULTS = 8;
+const MAX_AUTO_PAGES = 10;
+const QUICK_MINUTES = 30;
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 type Recipe = FunctionReturnType<typeof api.recipes.list>["page"][number];
 
-function HomeContent() {
+const ALL_TAGS = [...PREDEFINED_TAGS].sort((a, b) => tagLabel(a).localeCompare(tagLabel(b), "bg"));
+
+/** The search box and filters, kept in step with the address both ways. */
+function useHomeFilters() {
   const searchParams = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
-
-  // Initialize state from URL or defaults
-  const [search, setSearch] = useState(searchParams.get("q") || "");
-  const [selectedTags, setSelectedTags] = useState<string[]>(
-    searchParams.get("tags") ? searchParams.get("tags")!.split("|") : []
-  );
-  const [difficulty, setDifficulty] = useState<string>(
-    searchParams.get("difficulty") || "all"
-  );
-  const [maxTime, setMaxTime] = useState<number>(() => {
-    // Hand-edited links: anything that isn't a sensible limit means "any"
-    const fromUrl = Number.parseInt(searchParams.get("maxTime") ?? "", 10);
-    return Number.isFinite(fromUrl) && fromUrl > 0 ? Math.min(fromUrl, MAX_TIME_ANY) : MAX_TIME_ANY;
-  });
-  const [favoritesOnly, setFavoritesOnly] = useState(
-    searchParams.get("favorites") === "true"
-  );
-  const [myRecipesOnly, setMyRecipesOnly] = useState(
-    searchParams.get("myRecipes") === "true"
-  );
-  const [filtersOpen, setFiltersOpen] = useState(false);
-
-  const debouncedSearch = useDebounce(search, 400);
-  // A comma means "these are ingredients I have": search the pantry instead.
-  const pantryTerms = debouncedSearch.includes(",")
-    ? debouncedSearch.split(",").map((s) => s.trim()).filter(Boolean)
-    : null;
-
-  // Sync state to URL
-  const updateUrl = useCallback(() => {
-    const currentQueryString = searchParams.toString();
-    const params = new URLSearchParams(currentQueryString);
-    if (debouncedSearch) params.set("q", debouncedSearch);
-    else params.delete("q");
-
-    if (selectedTags.length > 0) params.set("tags", selectedTags.join("|"));
-    else params.delete("tags");
-
-    if (difficulty !== "all") params.set("difficulty", difficulty);
-    else params.delete("difficulty");
-
-    if (maxTime !== MAX_TIME_ANY) params.set("maxTime", maxTime.toString());
-    else params.delete("maxTime");
-
-    if (favoritesOnly) params.set("favorites", "true");
-    else params.delete("favorites");
-
-    if (myRecipesOnly) params.set("myRecipes", "true");
-    else params.delete("myRecipes");
-
-    const newQueryString = params.toString();
-    if (currentQueryString !== newQueryString) {
-      router.replace(`${pathname}?${newQueryString}`, { scroll: false });
-    }
-  }, [
-    debouncedSearch,
-    selectedTags,
-    difficulty,
-    maxTime,
-    favoritesOnly,
-    myRecipesOnly,
-    pathname,
-    router,
-    searchParams,
-  ]);
+  const address = searchParams.toString();
+  const [filters, setFilters] = useState(() => readFilters(searchParams));
+  // What's in the box; it becomes `filters.query` after a pause in typing
+  const [search, setSearch] = useState(filters.query);
 
   useEffect(() => {
-    updateUrl();
-  }, [updateUrl]);
+    if (search === filters.query) return;
+    const timer = setTimeout(() => setFilters((f) => ({ ...f, query: search })), 400);
+    return () => clearTimeout(timer);
+  }, [search, filters.query]);
 
-  const clearFilters = () => {
-    setSearch("");
-    setSelectedTags([]);
-    setDifficulty("all");
-    setMaxTime(MAX_TIME_ANY);
-    setFavoritesOnly(false);
-    setMyRecipesOnly(false);
+  const seenAddress = useRef(address);
+  // Addresses we wrote that haven't come back yet
+  const written = useRef<string[]>([]);
+  useEffect(() => {
+    if (address !== seenAddress.current) {
+      seenAddress.current = address;
+      const ours = written.current.indexOf(address);
+      written.current = ours === -1 ? [] : written.current.slice(ours + 1);
+      if (ours === -1) {
+        // Changed by a link, e.g. the logo: the filters follow
+        const next = readFilters(new URLSearchParams(address));
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- the address is outside React
+        setFilters(next);
+        setSearch(next.query);
+        return;
+      }
+    }
+    const next = writeFilters(new URLSearchParams(address), filters);
+    if (next === address || written.current.includes(next)) return;
+    written.current.push(next);
+    // Not the router: the server has nothing new to say about a filter
+    window.history.replaceState(null, "", next ? `?${next}` : window.location.pathname);
+  }, [address, filters]);
+
+  return {
+    filters,
+    search,
+    setSearch,
+    change: (patch: Partial<HomeFilters>) => setFilters((f) => ({ ...f, ...patch })),
+    clear: () => {
+      setFilters(NO_FILTERS);
+      setSearch("");
+    },
   };
+}
 
+function HomeContent({ initial }: { initial: Recipe[] }) {
+  const { filters, search, setSearch, change, clear } = useHomeFilters();
+  const { query, tags, difficulty, maxTime, favorites, mine } = filters;
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  // A comma means "these are ingredients I have": search the pantry instead.
+  const products = productList(query);
+
+  const args = {
+    search: query || undefined,
+    tags: tags.length > 0 ? tags : undefined,
+    difficulty: difficulty === "all" ? undefined : difficulty,
+    maxTime: maxTime === MAX_TIME_ANY ? undefined : maxTime,
+    favoritesOnly: favorites || undefined,
+    myRecipesOnly: mine || undefined,
+  };
   const { results, status, loadMore, isLoading } = usePaginatedQuery(
     api.recipes.list,
-    pantryTerms
-      ? "skip"
-      : {
-          search: debouncedSearch === "" ? undefined : debouncedSearch,
-          difficulty: difficulty === "all" ? undefined : difficulty,
-          maxTime: maxTime === MAX_TIME_ANY ? undefined : maxTime,
-          favoritesOnly: favoritesOnly ? true : undefined,
-          myRecipesOnly: myRecipesOnly ? true : undefined,
-        },
+    products ? "skip" : args,
     { initialNumItems: PAGE_SIZE }
   );
 
-  // Tags come from the loaded recipes; tag filtering is client-side (AND).
-  const allTags = useMemo(
-    () =>
-      Array.from(new Set(results.flatMap((r) => r.tags || []))).sort((a, b) =>
-        tagLabel(a).localeCompare(tagLabel(b), "bg")
-      ),
-    [results]
-  );
-  const filteredRecipes = results.filter((recipe) =>
-    selectedTags.every((tag) => recipe.tags?.includes(tag))
-  );
+  const argsKey = JSON.stringify(args);
+  const autoLoaded = useRef({ argsKey, pages: 0 });
+  useEffect(() => {
+    if (autoLoaded.current.argsKey !== argsKey) autoLoaded.current = { argsKey, pages: 0 };
+    if (status !== "CanLoadMore" || results.length >= ENOUGH_RESULTS) return;
+    if (autoLoaded.current.pages >= MAX_AUTO_PAGES) return;
+    autoLoaded.current.pages++;
+    loadMore(PAGE_SIZE);
+  }, [argsKey, status, results.length, loadMore]);
 
-  const activeFilterCount =
-    selectedTags.length +
-    (difficulty !== "all" ? 1 : 0) +
-    (maxTime !== MAX_TIME_ANY ? 1 : 0) +
-    (favoritesOnly ? 1 : 0) +
-    (myRecipesOnly ? 1 : 0);
-  const browsing = activeFilterCount > 0 || debouncedSearch !== "";
+  const activeFilterCount = countFilters(filters);
+  const browsing = activeFilterCount > 0 || query !== "";
+  // The buttons under the search box already show these three
+  const chipCount = activeFilterCount - (favorites ? 1 : 0) - (mine ? 1 : 0) - (maxTime === QUICK_MINUTES ? 1 : 0);
 
   const filterProps = {
     difficulty,
-    setDifficulty,
+    setDifficulty: (difficulty: string) => change({ difficulty }),
     maxTime,
-    setMaxTime,
-    favoritesOnly,
-    setFavoritesOnly,
-    myRecipesOnly,
-    setMyRecipesOnly,
-    selectedTags,
-    setSelectedTags,
-    allTags,
+    setMaxTime: (maxTime: number) => change({ maxTime }),
+    favoritesOnly: favorites,
+    setFavoritesOnly: (favorites: boolean) => change({ favorites }),
+    myRecipesOnly: mine,
+    setMyRecipesOnly: (mine: boolean) => change({ mine }),
+    selectedTags: tags,
+    setSelectedTags: (tags: string[]) => change({ tags }),
+    allTags: ALL_TAGS,
   };
 
   const openShelf = (shelf: Shelf) => {
     window.scrollTo({ top: 0 });
-    if (shelf.id === "quick") setMaxTime(30);
-    else if (shelf.id === "mine") setMyRecipesOnly(true);
-    else if (shelf.id === "favorites") setFavoritesOnly(true);
-    else if (shelf.tag) setSelectedTags([shelf.tag]);
+    if (shelf.id === "quick") change({ maxTime: QUICK_MINUTES });
+    else if (shelf.id === "mine") change({ mine: true });
+    else if (shelf.id === "favorites") change({ favorites: true });
+    else if (shelf.tag) change({ tags: [shelf.tag] });
   };
+
+  const nothingYet = results.length === 0;
+  const content = products ? (
+    <PantryResults terms={products} />
+  ) : status === "LoadingFirstPage" ? (
+    browsing ? <ResultsSkeleton /> : initial.length > 0 ? <Discover recipes={initial} onOpenShelf={openShelf} /> : <DiscoverSkeleton />
+  ) : nothingYet && status === "LoadingMore" ? (
+    <ResultsSkeleton />
+  ) : nothingYet && status === "CanLoadMore" ? (
+    <p className="mt-10 text-center text-muted-foreground" role="status">
+      В най-новите рецепти няма такава. Да търся ли и в по-старите?
+    </p>
+  ) : nothingYet ? (
+    query && activeFilterCount === 0 ? (
+      <PantryResults terms={[query]} insteadOf={query} onClear={clear} />
+    ) : (
+      <EmptyState filtered={browsing} onClear={clear} />
+    )
+  ) : browsing ? (
+    <section className="mt-8">
+      <p className="text-sm text-muted-foreground" aria-live="polite">
+        {results.length}
+        {status === "Exhausted" ? "" : "+"} {results.length === 1 ? "рецепта" : "рецепти"}
+        {query && <> за &bdquo;{query}&ldquo;</>}
+      </p>
+      <RecipeGrid recipes={results} />
+    </section>
+  ) : (
+    <Discover recipes={results} onOpenShelf={openShelf} />
+  );
 
   return (
     <div className="container mx-auto px-4 pb-16 pt-6 md:pt-10">
@@ -240,33 +258,43 @@ function HomeContent() {
         <p id="home-search-help" className="mt-2.5 pl-5 text-sm text-muted-foreground">
           Раздели продуктите със запетаи и виж какво можеш да сготвиш: <em>яйца, сирене, домати</em>
         </p>
+        <div className="shelf -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 py-1" role="group" aria-label="Бързи филтри">
+          <Authenticated>
+            <QuickFilter on={mine} onClick={() => change({ mine: !mine, favorites: false })}>
+              Моите рецепти
+            </QuickFilter>
+            <QuickFilter on={favorites} onClick={() => change({ favorites: !favorites, mine: false })}>
+              Любими
+            </QuickFilter>
+          </Authenticated>
+          <QuickFilter
+            on={maxTime === QUICK_MINUTES}
+            onClick={() => change({ maxTime: maxTime === QUICK_MINUTES ? MAX_TIME_ANY : QUICK_MINUTES })}
+          >
+            До {QUICK_MINUTES} минути
+          </QuickFilter>
+        </div>
       </div>
 
-      {activeFilterCount > 0 && (
-        <div className="mt-5 flex flex-wrap items-center gap-2">
+      {chipCount > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           {difficulty !== "all" && (
-            <FilterChip label={difficultyLabel(difficulty)} onRemove={() => setDifficulty("all")} />
+            <FilterChip label={difficultyLabel(difficulty)} onRemove={() => change({ difficulty: "all" })} />
           )}
-          {maxTime !== MAX_TIME_ANY && (
-            <FilterChip label={`≤ ${maxTime}\u00A0мин`} onRemove={() => setMaxTime(MAX_TIME_ANY)} />
+          {maxTime !== MAX_TIME_ANY && maxTime !== QUICK_MINUTES && (
+            <FilterChip label={`≤ ${maxTime}\u00A0мин`} onRemove={() => change({ maxTime: MAX_TIME_ANY })} />
           )}
-          {favoritesOnly && (
-            <FilterChip label="Любими" onRemove={() => setFavoritesOnly(false)} />
-          )}
-          {myRecipesOnly && (
-            <FilterChip label="Моите рецепти" onRemove={() => setMyRecipesOnly(false)} />
-          )}
-          {selectedTags.map((tag) => (
+          {tags.map((tag) => (
             <FilterChip
               key={tag}
               label={tagLabel(tag)}
-              onRemove={() => setSelectedTags(selectedTags.filter((t) => t !== tag))}
+              onRemove={() => change({ tags: tags.filter((t) => t !== tag) })}
             />
           ))}
           <Button
             variant="ghost"
             size="sm"
-            onClick={clearFilters}
+            onClick={clear}
             className="h-7 px-2.5 text-muted-foreground"
           >
             Изчисти всички
@@ -284,7 +312,7 @@ function HomeContent() {
           </div>
           <SheetFooter className="flex-row">
             {activeFilterCount > 0 && (
-              <Button variant="outline" className="flex-1" onClick={clearFilters}>
+              <Button variant="outline" className="flex-1" onClick={clear}>
                 Нулирай
               </Button>
             )}
@@ -295,31 +323,13 @@ function HomeContent() {
         </SheetContent>
       </Sheet>
 
-      {pantryTerms ? (
-        <PantryResults terms={pantryTerms} />
-      ) : status === "LoadingFirstPage" ? (
-        browsing ? <ResultsSkeleton /> : <DiscoverSkeleton />
-      ) : filteredRecipes.length === 0 ? (
-        <EmptyState filtered={browsing} onClear={clearFilters} />
-      ) : browsing ? (
-        <section className="mt-8">
-          <p className="text-sm text-muted-foreground" aria-live="polite">
-            {filteredRecipes.length}
-            {status === "CanLoadMore" ? "+" : ""}{" "}
-            {filteredRecipes.length === 1 ? "рецепта" : "рецепти"}
-            {debouncedSearch && <> за &bdquo;{debouncedSearch}&ldquo;</>}
-          </p>
-          <RecipeGrid recipes={filteredRecipes} />
-        </section>
-      ) : (
-        <Discover recipes={filteredRecipes} onOpenShelf={openShelf} />
-      )}
+      {content}
 
-      {!pantryTerms && status === "CanLoadMore" && filteredRecipes.length > 0 && (
+      {!products && status === "CanLoadMore" && (
         <div className="flex justify-center pt-10">
           <Button variant="outline" size="lg" onClick={() => loadMore(PAGE_SIZE)} disabled={isLoading}>
             {isLoading && <Loader2 className="animate-spin" />}
-            Покажи още
+            {nothingYet ? "Търси още" : "Покажи още"}
           </Button>
         </div>
       )}
@@ -384,7 +394,7 @@ function Feature({ recipes }: { recipes: Recipe[] }) {
   const today = DAYS[(new Date().getDay() + 6) % 7];
   const tonight = week?.find((m) => m.date === today && m.mealType.toLowerCase() === "dinner");
   const planned = tonight && recipes.find((r) => r._id === tonight.recipeId);
-  const recipe = planned ?? recipes.find((r) => r.imageUrl) ?? recipes[0];
+  const recipe = planned || recipes.find((r) => r.imageUrl) || recipes[0];
   if (!recipe) return null;
 
   return (
@@ -392,6 +402,7 @@ function Feature({ recipes }: { recipes: Recipe[] }) {
       <Link href={`/recipe/${recipe._id}`} tabIndex={-1} aria-hidden>
         <RecipePhoto
           src={recipe.imageUrl}
+          title={recipe.title}
           alt=""
           priority
           sizes="(max-width: 768px) 100vw, 60vw"
@@ -400,7 +411,7 @@ function Feature({ recipes }: { recipes: Recipe[] }) {
       </Link>
       <div className="flex flex-col justify-center gap-4 p-6 md:p-10">
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">
-          {planned ? "В плана за довечера" : "Най-новата рецепта"}
+          {planned ? "В плана за довечера" : recipe === recipes[0] ? "Най-новата рецепта" : "От новите рецепти"}
         </p>
         <h2 className="text-balance break-words font-display text-3xl font-bold leading-[1.05] tracking-tight md:text-4xl">
           <Link href={`/recipe/${recipe._id}`} className="hover:underline decoration-primary decoration-2 underline-offset-4">
@@ -490,7 +501,9 @@ function RecipeTile({ recipe, className }: { recipe: Recipe; className?: string 
             isFavorite={recipe.isFavorite || false}
             onClick={(e) => {
               e.preventDefault();
-              toggleFavorite({ id: recipe._id });
+              toggleFavorite({ id: recipe._id }).catch((error) =>
+                toast.error("Не успях да променя любимите", { description: errorText(error) })
+              );
             }}
           />
         </Authenticated>
@@ -499,16 +512,30 @@ function RecipeTile({ recipe, className }: { recipe: Recipe; className?: string 
   );
 }
 
-function PantryResults({ terms }: { terms: string[] }) {
-  const { isAuthenticated } = useConvexAuth();
-  const results = useQuery(api.recipes.searchByIngredients, isAuthenticated ? { ingredients: terms } : "skip");
+function PantryResults({
+  terms,
+  insteadOf,
+  onClear,
+}: {
+  terms: string[];
+  /** Set when no recipe is called that, so its ingredients are searched instead. */
+  insteadOf?: string;
+  onClear?: () => void;
+}) {
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const results = useQuery(
+    api.recipes.searchByIngredients,
+    isAuthenticated ? { ingredients: terms, split: insteadOf !== undefined } : "skip"
+  );
 
+  if (isLoading) return <ResultsSkeleton />;
   if (!isAuthenticated) {
     return (
-      <p className="mt-10 text-muted-foreground">
+      <p className="mt-10 text-muted-foreground" role="status">
+        {insteadOf !== undefined && "Няма рецепта с такова име. "}
         Търсенето по продуктите, които имаш, иска Акаунт.{" "}
         <Link
-          href={`/sign-in?redirect_url=${encodeURIComponent(`/?q=${terms.join(", ")}`)}`}
+          href={`/sign-in?redirect_url=${encodeURIComponent(`/?q=${encodeURIComponent(terms.join(", "))}`)}`}
           className="font-medium text-foreground underline underline-offset-4"
         >
           Вход
@@ -517,13 +544,16 @@ function PantryResults({ terms }: { terms: string[] }) {
     );
   }
   if (results === undefined) return <ResultsSkeleton />;
+  if (results.length === 0 && insteadOf !== undefined) return <EmptyState filtered onClear={onClear ?? (() => {})} />;
 
   return (
     <section className="mt-10">
       <p className="text-sm text-muted-foreground" aria-live="polite">
         {results.length === 0
           ? "Още няма рецепти с тези продукти."
-          : `${pluralize(results.length, "рецепта използва", "рецепти използват")} това, което имаш, първо най-близките`}
+          : insteadOf !== undefined
+            ? `Няма рецепта с такова име, но ${pluralize(results.length, "рецепта има", "рецепти имат")} това в съставките`
+            : `${pluralize(results.length, "рецепта използва", "рецепти използват")} това, което имаш, първо най-близките`}
       </p>
       <div className="mt-6 grid gap-4 md:grid-cols-2">
         {results.map((r) => (
@@ -532,7 +562,7 @@ function PantryResults({ terms }: { terms: string[] }) {
             href={`/recipe/${r._id}`}
             className="grid grid-cols-[6.5rem_1fr] gap-4 rounded-xl border bg-card p-3 transition-colors hover:border-foreground/20"
           >
-            <RecipePhoto src={r.imageUrl} alt="" sizes="104px" className="aspect-square rounded-lg" />
+            <RecipePhoto src={r.imageUrl} title={r.title} alt="" sizes="104px" className="aspect-square rounded-lg" />
             <div className="min-w-0 py-1">
               <h3 className="line-clamp-2 break-words font-display text-lg font-semibold leading-tight tracking-tight">{r.title}</h3>
               <p className="mt-1 text-sm font-medium text-primary">
@@ -564,10 +594,10 @@ function EmptyState({ filtered, onClear }: { filtered: boolean; onClear: () => v
           <SearchX className="size-10 text-muted-foreground" strokeWidth={1.5} />
           <p className="font-display text-xl font-semibold">Нищо не отговаря</p>
           <p className="max-w-sm text-muted-foreground">
-            Опитай с друга дума или изчисти филтрите. Изброяваш продукти? Раздели ги със запетаи.
+            Опитай с друга дума или по-малко филтри.
           </p>
           <Button variant="outline" onClick={onClear}>
-            Изчисти филтрите
+            Покажи всички рецепти
           </Button>
         </>
       ) : (
@@ -621,7 +651,7 @@ function ResultsSkeleton() {
   );
 }
 
-export function Home() {
+export function Home({ initial }: { initial: Recipe[] }) {
   return (
     <div className="min-h-screen bg-background">
       <Suspense
@@ -633,9 +663,27 @@ export function Home() {
           </div>
         }
       >
-        <HomeContent />
+        <HomeContent initial={initial} />
       </Suspense>
     </div>
+  );
+}
+
+function QuickFilter({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cn(
+        "h-11 shrink-0 rounded-full border px-4 text-sm font-medium outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        on
+          ? "border-primary bg-primary text-primary-foreground"
+          : "bg-card text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+      )}
+    >
+      {children}
+    </button>
   );
 }
 

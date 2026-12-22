@@ -1,10 +1,40 @@
 import type { Metadata } from "next";
+import { fetchQuery } from "convex/nextjs";
+import { api } from "../convex/_generated/api";
+import { hasFilterParams, PAGE_SIZE } from "@/lib/home-filters";
 import { Home } from "./home-page";
 
-// The landing page is client rendered, so its metadata lives here. Title,
-// description and Open Graph come from the root layout.
+// Title, description and Open Graph come from the root layout.
 export const metadata: Metadata = {
   alternates: { canonical: "/" },
 };
 
-export default Home;
+/**
+ * The newest public recipes, asked without the visitor's sign-in, so the page
+ * arrives with recipes in it (and search engines see them). The browser then
+ * loads the visitor's own feed over it.
+ */
+async function newestPublicRecipes() {
+  try {
+    const { page } = await fetchQuery(api.recipes.list, {
+      paginationOpts: { numItems: PAGE_SIZE, cursor: null },
+    });
+    return page;
+  } catch (error) {
+    console.error("Could not load recipes on the server", error);
+    return [];
+  }
+}
+
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(await searchParams)) {
+    if (value !== undefined) params.set(key, String(value));
+  }
+  // Filtered views load in the browser, where the filters are
+  return <Home initial={hasFilterParams(params) ? [] : await newestPublicRecipes()} />;
+}
