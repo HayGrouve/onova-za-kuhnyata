@@ -4,7 +4,8 @@
 // the latest list on the device, sends the changes made offline, and wipes
 // both when the person signs out or someone else signs in.
 import { useEffect } from "react";
-import { useAuth } from "@clerk/nextjs";
+import { usePathname } from "next/navigation";
+import { useAuth, useClerk } from "@clerk/nextjs";
 import { useConvexAuth, useConvexConnectionState, useMutation, useQuery } from "convex/react";
 import type { FunctionArgs } from "convex/server";
 import { toast } from "sonner";
@@ -37,6 +38,14 @@ async function alone(work: () => Promise<void>) {
   await navigator.locks.request("kuhnyata.list-sync", { ifAvailable: true }, async (lock) => {
     if (lock) await work();
   });
+}
+
+const RELOADED_KEY = "kuhnyata.reloaded";
+const RELOAD_EVERY_MS = 5 * 60_000;
+
+function isTyping() {
+  const field = document.activeElement;
+  return field instanceof HTMLInputElement && field.type !== "checkbox" && field.value !== "";
 }
 
 export function OfflineSync() {
@@ -117,6 +126,25 @@ export function OfflineSync() {
       unsubscribe();
     };
   }, [canSend, userId, sync]);
+
+  // --- Coming back online ---
+  // Clerk gives up when a page opens without a connection and doesn't try again
+  // by itself, so nobody is signed in and nothing can be sent. Everything is
+  // stored, so load the list page afresh once the network answers.
+  const { status } = useClerk();
+  const pathname = usePathname();
+  const isStranded = status === "error" && isWebSocketConnected && pathname === "/shopping-list";
+  useEffect(() => {
+    if (!isStranded) return;
+    // Not again and again while it's Clerk that is down
+    const last = Number(sessionStorage.getItem(RELOADED_KEY) ?? 0);
+    const timer = setInterval(() => {
+      if (Date.now() - last < RELOAD_EVERY_MS || isTyping()) return;
+      sessionStorage.setItem(RELOADED_KEY, String(Date.now()));
+      window.location.reload();
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isStranded]);
 
   // --- The page itself ---
   useEffect(() => {

@@ -22,8 +22,13 @@ self.addEventListener("install", () => {
   self.skipWaiting();
 });
 
+// The browser requests pages itself and hands us the answer. A page requested
+// from in here reaches the server marked as a script's request, and then Clerk
+// won't renew its one-minute token but sends a signed-in person to sign-in.
+const preload = self.registration.navigationPreload;
+
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(Promise.all([preload?.enable(), self.clients.claim()]));
 });
 
 self.addEventListener("message", (event) => {
@@ -37,10 +42,10 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith(STATIC)) {
     // Named after their content, so a saved copy is never out of date
     event.respondWith(fromOurCaches(request).then((saved) => saved || fetch(request)));
-  } else if (request.mode === "navigate" && url.pathname === LIST) {
-    event.respondWith(listPage(event));
   } else if (request.mode === "navigate" && !/^\/sign-(in|up)/.test(url.pathname)) {
-    event.respondWith(fetch(request).catch(offlinePage));
+    // Old browsers without preload: step in only when there is surely no network
+    if (!preload && navigator.onLine) return;
+    event.respondWith(url.pathname === LIST ? listPage(event) : fromNetwork(event).catch(offlinePage));
   }
 });
 
@@ -68,8 +73,12 @@ async function fromOurCaches(request) {
   return undefined;
 }
 
+async function fromNetwork(event) {
+  return (await event.preloadResponse) || fetch(event.request);
+}
+
 async function listPage(event) {
-  const network = fetch(event.request);
+  const network = fromNetwork(event);
   // The copy has to be taken before the page starts reading the response
   const kept = network.then((response) => (isListPage(response) ? keep(response.clone()) : undefined));
   event.waitUntil(kept.catch(() => {}));

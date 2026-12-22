@@ -258,15 +258,15 @@ export default function ShoppingListPage() {
 
       {/* Always there, so screen readers hear it appear */}
       <div role="status">
-        {isOffline && (
+        {(isOffline || waitingCount > 0) && (
           <p className="mb-4 flex items-start gap-2 rounded-lg bg-muted px-3 py-2.5 text-sm">
             <CloudOff className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span>
-              Няма връзка, но списъкът работи.
+              {isOffline && "Няма връзка, но списъкът работи. "}
               {waitingCount > 0 &&
                 (waitingCount === 1
-                  ? " 1 промяна чака да се изпрати."
-                  : ` ${waitingCount} промени чакат да се изпратят.`)}
+                  ? "1 промяна чака да се изпрати."
+                  : `${waitingCount} промени чакат да се изпратят.`)}
             </span>
           </p>
         )}
@@ -345,7 +345,7 @@ export default function ShoppingListPage() {
                 <ul className="divide-y">
                   {section.lines.map(({ text, rows }) => {
                     const { key, isChecked } = rows[0];
-                    const isWaiting = isOffline && rows.some((item) => item.isPending);
+                    const isWaiting = waitingCount > 0 && rows.some((item) => item.isPending);
                     return (
                       <li key={`${key}:${isChecked}`} className="group flex min-h-11 items-center gap-3">
                         <Checkbox

@@ -72,6 +72,17 @@ export function useIsOffline() {
   return !isOnline || (!isWebSocketConnected && isStuck);
 }
 
+/** Whether changes have been waiting long enough to say so. */
+function useIsLate(oldestId: string | undefined) {
+  const [lateId, setLateId] = useState<string>();
+  useEffect(() => {
+    if (!oldestId) return;
+    const timer = setTimeout(() => setLateId(oldestId), CONNECTING_MS);
+    return () => clearTimeout(timer);
+  }, [oldestId]);
+  return !!oldestId && lateId === oldestId;
+}
+
 /** What to do with the list saved on this device; see `savedListFor`. */
 export function useSavedListUse(state: OfflineState) {
   const { isLoaded, userId } = useAuth();
@@ -106,6 +117,7 @@ export function useShoppingList() {
   const savedRows = use === "show" ? state.saved?.rows : undefined;
   const shown = rows ?? savedRows;
   const changes = state.waiting && state.waiting.userId === owner ? state.waiting.changes : undefined;
+  const isLate = useIsLate(changes?.[0]?.id);
   const items = useMemo<ListItem[] | undefined>(
     () => shown && applyChanges(shown, changes ?? []),
     [shown, changes]
@@ -133,7 +145,8 @@ export function useShoppingList() {
   return {
     items: items ?? (isOffline ? null : undefined),
     isOffline,
-    waitingCount: changes?.length ?? 0,
+    /** Changes the person should know are still on this device only */
+    waitingCount: isOffline || isLate ? (changes?.length ?? 0) : 0,
     add,
     setChecked,
     remove,
