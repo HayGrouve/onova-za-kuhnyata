@@ -1,206 +1,22 @@
 "use client";
 
-// Cook mode timers: several named timers at once, stored as
-// absolute end times so they stay accurate after the tab was hidden.
-import { useCallback, useEffect, useRef, useState } from "react";
+// The timers on screen: a row under cook mode's header, and one line above
+// the tab bar everywhere else.
+import { useEffect } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useAuth } from "@clerk/nextjs";
 import { BellRing, Pause, Play, Plus, Timer as TimerIcon, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatDuration } from "@/lib/recipe-text";
 import { cn } from "@/lib/utils";
-
-export type CookTimer = {
-  id: string;
-  /** Stable key of the step phrase that started it, e.g. "s4-t1"; manual timers have none. */
-  sourceKey?: string;
-  label: string;
-  totalSeconds: number;
-  status: "running" | "paused" | "done";
-  /** Epoch ms when a running timer ends. */
-  endsAt: number;
-  /** Remaining ms while paused. */
-  remainingMs: number;
-};
-
-export function remainingSeconds(timer: CookTimer, now: number): number {
-  if (timer.status === "done") return 0;
-  const ms = timer.status === "paused" ? timer.remainingMs : timer.endsAt - now;
-  return Math.max(0, Math.ceil(ms / 1000));
-}
-
-// --- Alarm: beeps, vibration, system notification ---------------------------
-
-let audioContext: AudioContext | null = null;
-
-/** Must be called from a user gesture once so browsers allow sound later. */
-function unlockAudio() {
-  if (typeof window === "undefined") return;
-  const Ctor =
-    window.AudioContext ??
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctor) return;
-  audioContext ??= new Ctor();
-  if (audioContext.state === "suspended") void audioContext.resume();
-}
-
-function beep() {
-  if (!audioContext) unlockAudio();
-  const ctx = audioContext;
-  if (!ctx) return;
-  const start = ctx.currentTime + 0.05;
-  // Two groups of three short beeps
-  for (let i = 0; i < 6; i++) {
-    const t = start + i * 0.22 + (i >= 3 ? 0.4 : 0);
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.value = 880;
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(0.35, t + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(t);
-    osc.stop(t + 0.16);
-  }
-}
-
-function requestNotificationPermission() {
-  if (typeof Notification === "undefined") return;
-  if (Notification.permission === "default") {
-    void Notification.requestPermission().catch(() => undefined);
-  }
-}
-
-async function notify(title: string, body: string) {
-  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  try {
-    // Android Chrome only allows notifications through a service worker.
-    const registration = await navigator.serviceWorker?.getRegistration();
-    if (registration) {
-      await registration.showNotification(title, { body, tag: title });
-      return;
-    }
-    new Notification(title, { body, tag: title });
-  } catch {
-    // Notifications are a bonus; the tray and beep still fire.
-  }
-}
-
-function alarm(timer: CookTimer, context: string) {
-  beep();
-  navigator.vibrate?.([300, 150, 300, 150, 300]);
-  void notify(`${timer.label}: готово`, context);
-}
-
-// --- State hook -------------------------------------------------------------
-
-export function useCookTimers(initial: CookTimer[], notificationContext: string) {
-  const [timers, setTimers] = useState<CookTimer[]>(initial);
-  const [now, setNow] = useState(() => Date.now());
-  const timersRef = useRef(timers);
-  const contextRef = useRef(notificationContext);
-
-  useEffect(() => {
-    timersRef.current = timers;
-    contextRef.current = notificationContext;
-  }, [timers, notificationContext]);
-
-  const hasRunning = timers.some((t) => t.status === "running");
-
-  useEffect(() => {
-    if (!hasRunning) return;
-    const tick = () => {
-      const t = Date.now();
-      setNow(t);
-      const finished = timersRef.current.filter((x) => x.status === "running" && x.endsAt <= t);
-      if (finished.length === 0) return;
-      const ids = new Set(finished.map((x) => x.id));
-      setTimers((prev) =>
-        prev.map((x) => (ids.has(x.id) ? { ...x, status: "done", remainingMs: 0 } : x))
-      );
-      finished.forEach((x) => alarm(x, contextRef.current));
-    };
-    tick();
-    const interval = window.setInterval(tick, 500);
-    // Background tabs throttle intervals; catch up as soon as we're visible.
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [hasRunning]);
-
-  const start = useCallback((label: string, seconds: number, sourceKey?: string) => {
-    unlockAudio();
-    requestNotificationPermission();
-    const t = Date.now();
-    setNow(t);
-    setTimers((prev) => {
-      const fresh: CookTimer = {
-        id: `${t}-${Math.random().toString(36).slice(2, 7)}`,
-        sourceKey,
-        label,
-        totalSeconds: seconds,
-        status: "running",
-        endsAt: t + seconds * 1000,
-        remainingMs: seconds * 1000,
-      };
-      // Restarting a step's timer replaces the old one.
-      const rest = sourceKey ? prev.filter((x) => x.sourceKey !== sourceKey) : prev;
-      return [...rest, fresh];
-    });
-  }, []);
-
-  const pause = useCallback((id: string) => {
-    const t = Date.now();
-    setTimers((prev) =>
-      prev.map((x) =>
-        x.id === id && x.status === "running"
-          ? { ...x, status: "paused", remainingMs: Math.max(0, x.endsAt - t) }
-          : x
-      )
-    );
-  }, []);
-
-  const resume = useCallback((id: string) => {
-    unlockAudio();
-    const t = Date.now();
-    setNow(t);
-    setTimers((prev) =>
-      prev.map((x) =>
-        x.id === id && x.status === "paused"
-          ? { ...x, status: "running", endsAt: t + x.remainingMs }
-          : x
-      )
-    );
-  }, []);
-
-  const addMinute = useCallback((id: string) => {
-    unlockAudio();
-    const t = Date.now();
-    setNow(t);
-    setTimers((prev) =>
-      prev.map((x) => {
-        if (x.id !== id) return x;
-        if (x.status === "done") return { ...x, status: "running", endsAt: t + 60_000, remainingMs: 60_000 };
-        if (x.status === "paused") return { ...x, remainingMs: x.remainingMs + 60_000 };
-        return { ...x, endsAt: x.endsAt + 60_000 };
-      })
-    );
-  }, []);
-
-  const dismiss = useCallback((id: string) => {
-    setTimers((prev) => prev.filter((x) => x.id !== id));
-  }, []);
-
-  return { timers, now, start, pause, resume, addMinute, dismiss };
-}
-
-export type CookTimersApi = ReturnType<typeof useCookTimers>;
+import { mostUrgent, remainingSeconds, timerHref, type CookTimer } from "@/lib/cook-timers";
+import { cookTimers, useCookTimers } from "./timer-store";
 
 // --- Tray -------------------------------------------------------------------
 
-function TimerCard({ timer, api }: { timer: CookTimer; api: CookTimersApi }) {
-  const left = remainingSeconds(timer, api.now);
+function TimerCard({ timer, now, recipeId }: { timer: CookTimer; now: number; recipeId: string }) {
+  const left = remainingSeconds(timer, now);
   const done = timer.status === "done";
   const paused = timer.status === "paused";
   return (
@@ -215,7 +31,13 @@ function TimerCard({ timer, api }: { timer: CookTimer; api: CookTimersApi }) {
       {done ? <BellRing className="h-4 w-4 shrink-0" /> : <TimerIcon className="h-4 w-4 shrink-0 text-muted-foreground" />}
       <div className="min-w-0 flex-1">
         <p className={cn("truncate text-xs", done ? "text-primary-foreground/90" : "text-muted-foreground")}>
-          {timer.label}
+          {timer.recipeId === recipeId ? (
+            timer.label
+          ) : (
+            <Link href={timerHref(timer)} className="underline-offset-2 hover:underline">
+              {timer.recipeTitle}: {timer.label}
+            </Link>
+          )}
         </p>
         <p className={cn("font-mono text-lg font-semibold leading-tight tabular-nums", paused && "opacity-60")}>
           {done ? "Готово!" : formatDuration(left)}
@@ -223,11 +45,11 @@ function TimerCard({ timer, api }: { timer: CookTimer; api: CookTimersApi }) {
       </div>
       {!done &&
         (paused ? (
-          <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => api.resume(timer.id)} aria-label={`Продължи ${timer.label}`}>
+          <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => cookTimers.resume(timer.id)} aria-label={`Продължи ${timer.label}`}>
             <Play className="h-4 w-4 fill-current" />
           </Button>
         ) : (
-          <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => api.pause(timer.id)} aria-label={`Пауза ${timer.label}`}>
+          <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => cookTimers.pause(timer.id)} aria-label={`Пауза ${timer.label}`}>
             <Pause className="h-4 w-4 fill-current" />
           </Button>
         ))}
@@ -235,7 +57,7 @@ function TimerCard({ timer, api }: { timer: CookTimer; api: CookTimersApi }) {
         variant="ghost"
         size="sm"
         className={cn("h-9 px-2 text-xs", done && "hover:bg-primary-foreground/15 hover:text-primary-foreground")}
-        onClick={() => api.addMinute(timer.id)}
+        onClick={() => cookTimers.addMinute(timer.id)}
         aria-label={`Още минута за ${timer.label}`}
       >
         <Plus className="h-3 w-3" />1&nbsp;мин
@@ -244,7 +66,7 @@ function TimerCard({ timer, api }: { timer: CookTimer; api: CookTimersApi }) {
         variant="ghost"
         size="icon"
         className={cn("h-9 w-9", done && "hover:bg-primary-foreground/15 hover:text-primary-foreground")}
-        onClick={() => api.dismiss(timer.id)}
+        onClick={() => cookTimers.dismiss(timer.id)}
         aria-label={`Махни ${timer.label}`}
       >
         <X className="h-4 w-4" />
@@ -253,14 +75,88 @@ function TimerCard({ timer, api }: { timer: CookTimer; api: CookTimersApi }) {
   );
 }
 
-/** Mobile: a scrollable row under the header. Desktop: a floating stack bottom-right. */
-export function TimerTray({ api, className }: { api: CookTimersApi; className?: string }) {
-  if (api.timers.length === 0) return null;
+/** All timers, in a scrollable row. Ones from another recipe lead back to it. */
+export function TimerTray({ recipeId, className }: { recipeId: string; className?: string }) {
+  const { timers, now } = useCookTimers();
+  if (timers.length === 0) return null;
   return (
     <div data-no-swipe className={className}>
-      {api.timers.map((t) => (
-        <TimerCard key={t.id} timer={t} api={api} />
+      {timers.map((t) => (
+        <TimerCard key={t.id} timer={t} now={now} recipeId={recipeId} />
       ))}
+    </div>
+  );
+}
+
+// --- Bar --------------------------------------------------------------------
+
+/**
+ * Outside cook mode, the timer that rings next (or has rung), above the tab
+ * bar. Tapping it goes back to the step it belongs to.
+ */
+export function CookTimerBar() {
+  const pathname = usePathname();
+  const { timers, now } = useCookTimers();
+  const { isLoaded, isSignedIn } = useAuth();
+  const signedOut = isLoaded && !isSignedIn;
+
+  // The next person on this device shouldn't inherit them
+  useEffect(() => {
+    if (signedOut && timers.length > 0) cookTimers.clear();
+  }, [signedOut, timers.length]);
+
+  const timer = mostUrgent(timers);
+  if (!timer || signedOut || pathname.endsWith("/cook")) return null;
+
+  const done = timer.status === "done";
+  const time = done ? "Готово!" : formatDuration(remainingSeconds(timer, now));
+  const others = timers.length - 1;
+
+  return (
+    <div
+      data-timer-bar
+      className={cn(
+        "fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 flex h-14 items-center border-t bg-card shadow-sm print:hidden",
+        "md:inset-x-auto md:bottom-4 md:right-4 md:w-96 md:rounded-xl md:border md:shadow-lg",
+        done && "border-primary bg-primary text-primary-foreground"
+      )}
+    >
+      <Link
+        href={timerHref(timer)}
+        className="flex h-full min-w-0 flex-1 items-center gap-3 px-4 outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
+      >
+        {done ? (
+          <BellRing className="size-5 shrink-0 motion-safe:animate-pulse" />
+        ) : (
+          <TimerIcon className="size-5 shrink-0 text-primary" />
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">{timer.label}</span>
+          <span className={cn("block truncate text-xs", done ? "text-primary-foreground/90" : "text-muted-foreground")}>
+            {timer.recipeTitle}
+            {others > 0 && ` · и още ${others}`}
+          </span>
+        </span>
+        <span className="shrink-0 font-mono text-lg font-semibold tabular-nums">
+          {time}
+          {timer.status === "paused" && <span className="sr-only">, на пауза</span>}
+        </span>
+      </Link>
+      {done && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="mr-1.5 size-11 hover:bg-primary-foreground/15 hover:text-primary-foreground"
+          onClick={() => cookTimers.dismiss(timer.id)}
+          aria-label={`Махни ${timer.label}`}
+        >
+          <X />
+        </Button>
+      )}
+      {/* The countdown itself would be read out every second */}
+      <span className="sr-only" role="status">
+        {done ? `${timer.label}: готово` : ""}
+      </span>
     </div>
   );
 }

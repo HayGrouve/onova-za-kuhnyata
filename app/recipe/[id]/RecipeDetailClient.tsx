@@ -1,9 +1,10 @@
 "use client";
 
-import { useQuery, useMutation, Authenticated, Unauthenticated } from "convex/react";
+import { useConvexAuth, useQuery, useMutation, Authenticated, Unauthenticated } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
-import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -37,92 +38,56 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { RecipePhoto, formatMinutes } from "@/components/RecipeCard";
-import { formatIngredients, type UnitSystem } from "@/lib/quantities";
+import { RecipePhoto } from "@/components/RecipeCard";
+import { PortionControl, UnitsControl } from "@/components/portion-control";
+import { formatIngredients } from "@/lib/quantities";
+import { peopleLabel, readScale, writeScale } from "@/lib/portions";
+import { cleanSourceUrl, sourceHost } from "@/lib/source-url";
+import { errorText } from "@/lib/error-text";
 import { useUnitSystem } from "@/hooks/use-unit-system";
 import { cn, pluralize } from "@/lib/utils";
-import { difficultyLabel, tagLabel } from "@/lib/labels";
+import { difficultyLabel, formatMinutes, tagLabel } from "@/lib/labels";
 
-const SCALES = [
-  { value: 0.5, label: "½×" },
-  { value: 1, label: "1×" },
-  { value: 2, label: "2×" },
-  { value: 3, label: "3×" },
-];
+export type RecipeDetail = NonNullable<FunctionReturnType<typeof api.recipes.getPublic>>;
 
-const UNIT_SYSTEMS: { value: UnitSystem; label: string }[] = [
-  { value: "original", label: "Както е писано" },
-  { value: "metric", label: "Метрични" },
-];
-
-function Segmented<T extends string | number>({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: { value: T; label: string }[];
-  value: T;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <div className="flex rounded-full bg-muted p-0.5" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button
-          key={o.value}
-          onClick={() => onChange(o.value)}
-          aria-pressed={value === o.value}
-          className={cn(
-            "rounded-full px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground",
-            value === o.value && "bg-background text-foreground shadow-sm"
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function RecipeDetailContent() {
-  const params = useParams();
+function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetail | null }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const recipeId = params.id as Id<"recipes">;
+  const recipeId = id as Id<"recipes">;
+  const { isLoading: signingIn, isAuthenticated } = useConvexAuth();
+  const signedOut = !signingIn && !isAuthenticated;
 
-  // Use getPublic for unauthenticated users, get for authenticated users
-  const publicRecipe = useQuery(api.recipes.getPublic, { id: recipeId });
-  const authenticatedRecipe = useQuery(api.recipes.get, { id: recipeId });
-
-  // Use the appropriate recipe based on auth status
-  const recipe = authenticatedRecipe ?? publicRecipe;
+  // The server already rendered a public recipe; the live one takes over
+  const live = useQuery(api.recipes.get, { id });
+  // Until sign-in finishes, your own private recipe looks missing
+  const recipe = live === undefined || (live === null && signingIn) ? (initial ?? undefined) : live;
 
   const deleteRecipe = useMutation(api.recipes.remove);
   const toggleFavorite = useMutation(api.recipes.toggleFavorite);
   const addBatchToShoppingList = useMutation(api.shoppingList.addBatch);
   const removeBatchFromShoppingList = useMutation(api.shoppingList.removeBatch);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [unitSystem, setUnitSystem] = useUnitSystem();
 
-  // The scale lives in the URL (?scale=2) so a scaled recipe can be shared.
-  const scaleParam = Number(searchParams.get("scale"));
-  const scale = SCALES.some((s) => s.value === scaleParam) ? scaleParam : 1;
+  // The amount lives in the URL (?people=6 or ?scale=2), so it can be shared
+  // and goes along to cook mode
+  const servings = recipe?.servings;
+  const scale = readScale(searchParams, servings) ?? 1;
   const setScale = (value: number) => {
-    const next = new URLSearchParams(searchParams.toString());
-    if (value === 1) next.delete("scale");
-    else next.set("scale", String(value));
-    const query = next.toString();
+    const query = writeScale(searchParams, value, servings).toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   };
+  const cookHref = `/recipe/${recipeId}/cook?${writeScale(new URLSearchParams(), scale, servings, true)}`;
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, []);
 
-  if (recipe === undefined) {
+  // While it's being deleted the live query is already empty
+  if (recipe === undefined || (recipe === null && deleting)) {
     return (
       <div className="container mx-auto max-w-5xl px-4 pt-6 md:pt-10">
         <Skeleton className="h-5 w-16" />
@@ -133,21 +98,7 @@ function RecipeDetailContent() {
     );
   }
 
-  if (recipe === null) {
-    return (
-      <div className="container mx-auto max-w-md px-4 py-24 text-center">
-        <h1 className="font-display text-2xl font-bold">Няма такава рецепта</h1>
-        <p className="mt-2 text-muted-foreground">
-          Може да е лична или да не съществува.
-        </p>
-        <Button asChild variant="outline" className="mt-6">
-          <Link href="/">
-            <ArrowLeft /> Към рецептите
-          </Link>
-        </Button>
-      </div>
-    );
-  }
+  if (recipe === null) return <RecipeNotFound />;
 
   const formatted = formatIngredients(recipe.ingredients, recipe.ingredientAmounts, {
     scale,
@@ -155,7 +106,8 @@ function RecipeDetailContent() {
   });
   const ingredients = formatted.lines;
   const showingMetric = formatted.canConvert && unitSystem === "metric";
-  const isOwner = "isOwner" in recipe && recipe.isOwner;
+  const isOwner = recipe.isOwner;
+  const source = recipe.sourceUrl ? cleanSourceUrl(recipe.sourceUrl) : null;
   const facts = [
     { label: "Време", value: formatMinutes(recipe.cookingTime) },
     { label: "Трудност", value: recipe.difficulty ? difficultyLabel(recipe.difficulty) : null },
@@ -164,9 +116,31 @@ function RecipeDetailContent() {
   ].filter((f) => f.value);
 
   const handleDelete = async () => {
-    await deleteRecipe({ id: recipeId });
-    setShowDeleteDialog(false);
-    router.push("/");
+    setDeleting(true);
+    try {
+      await deleteRecipe({ id: recipeId });
+      toast.success("Рецептата е изтрита");
+      router.replace("/");
+    } catch (error) {
+      setDeleting(false);
+      toast.error("Не успях да изтрия рецептата", { description: errorText(error) });
+    }
+  };
+
+  const handleFavorite = async () => {
+    try {
+      await toggleFavorite({ id: recipeId });
+    } catch (error) {
+      toast.error("Не успях да променя любимите", { description: errorText(error) });
+    }
+  };
+
+  const undoAdd = async (ids: Id<"shoppingList">[]) => {
+    try {
+      await removeBatchFromShoppingList({ ids });
+    } catch (error) {
+      toast.error("Не успях да ги махна от списъка", { description: errorText(error) });
+    }
   };
 
   const handleAddToCart = async () => {
@@ -176,16 +150,11 @@ function RecipeDetailContent() {
         ingredients,
         recipeId: recipe._id,
       });
-      toast.success(`Добави ${pluralize(ingredients.length, "съставка", "съставки")} в списъка за пазаруване`, {
-        action: ids?.length
-          ? {
-              label: "Отмени",
-              onClick: () => removeBatchFromShoppingList({ ids }),
-            }
-          : undefined,
+      toast.success(`Добавих ${pluralize(ingredients.length, "съставка", "съставки")} в списъка за пазаруване`, {
+        action: ids?.length ? { label: "Отмени", onClick: () => void undoAdd(ids) } : undefined,
       });
-    } catch {
-      toast.error("Не успях да добавя в списъка за пазаруване", { description: "Провери връзката и опитай пак." });
+    } catch (error) {
+      toast.error("Не успях да добавя в списъка за пазаруване", { description: errorText(error) });
     } finally {
       setAdding(false);
     }
@@ -198,7 +167,8 @@ function RecipeDetailContent() {
   };
 
   const handleShare = async () => {
-    const url = `${window.location.origin}/recipe/${recipe._id}${scale !== 1 ? `?scale=${scale}` : ""}`;
+    const amount = writeScale(new URLSearchParams(), scale, servings).toString();
+    const url = `${window.location.origin}/recipe/${recipe._id}${amount ? `?${amount}` : ""}`;
     const copyLink = async () => {
       try {
         await navigator.clipboard.writeText(url);
@@ -232,7 +202,7 @@ function RecipeDetailContent() {
       <div className="container mx-auto max-w-5xl px-4 pt-6 md:pt-10">
         <button
           onClick={goBack}
-          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground print:hidden"
         >
           <ArrowLeft className="size-4" />
           Назад
@@ -253,53 +223,61 @@ function RecipeDetailContent() {
             </Link>
           </p>
         )}
+        {source && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            Рецептата е от{" "}
+            <a
+              href={source}
+              target="_blank"
+              rel="noopener nofollow ugc"
+              className="font-medium text-foreground underline decoration-muted-foreground/40 underline-offset-4 [overflow-wrap:anywhere] hover:decoration-foreground"
+            >
+              {sourceHost(source)}
+            </a>
+          </p>
+        )}
 
-        <div className="mt-8 flex flex-wrap items-center gap-2">
+        {/* Phones: cooking gets its own line, the rest fit on the next */}
+        <div className="mt-8 flex flex-wrap items-center gap-2 print:hidden">
+          <Button asChild size="lg" className="h-12 text-base max-sm:w-full sm:h-11">
+            {/* Signing in on the way brings you back to the same amount */}
+            <Link href={signedOut ? `/sign-in?redirect_url=${encodeURIComponent(cookHref)}` : cookHref}>
+              <Play />
+              {signedOut ? "Влез, за да готвиш" : "Започни да готвиш"}
+            </Link>
+          </Button>
           <Authenticated>
-            <Button asChild size="lg">
-              <Link href={`/recipe/${recipeId}/cook`}>
-                <Play />
-                Започни да готвиш
-              </Link>
-            </Button>
             <Button
               size="lg"
               variant="outline"
               onClick={handleAddToCart}
               disabled={adding}
-              className="max-sm:w-10 max-sm:px-0"
+              className="h-11"
               aria-label="Добави в списъка за пазаруване"
             >
               {adding ? <Loader2 className="animate-spin" /> : <ShoppingBasket />}
-              <span className="max-sm:hidden">В списъка</span>
+              В списъка
             </Button>
             <Button
               size="icon-lg"
               variant="ghost"
-              onClick={() => toggleFavorite({ id: recipeId })}
+              className="size-11"
+              onClick={handleFavorite}
               aria-pressed={!!recipe.isFavorite}
               aria-label={recipe.isFavorite ? "Махни от любими" : "Добави в любими"}
             >
               <Heart className={cn(recipe.isFavorite && "fill-primary text-primary")} />
             </Button>
           </Authenticated>
-          <Unauthenticated>
-            <Button asChild size="lg">
-              <Link href={`/sign-in?redirect_url=${encodeURIComponent(`${pathname}/cook`)}`}>
-                <Play />
-                Вход
-              </Link>
-            </Button>
-          </Unauthenticated>
           {recipe.isPublic && (
-            <Button size="icon-lg" variant="ghost" onClick={handleShare} aria-label="Сподели">
+            <Button size="icon-lg" variant="ghost" className="size-11" onClick={handleShare} aria-label="Сподели">
               <Share2 />
             </Button>
           )}
           {isOwner && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button size="icon-lg" variant="ghost" aria-label="Още действия">
+                <Button size="icon-lg" variant="ghost" className="size-11" aria-label="Още действия">
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
@@ -321,18 +299,21 @@ function RecipeDetailContent() {
         </div>
       </div>
 
-      <div className="container mx-auto mt-10 max-w-6xl px-4">
-        {recipe.imageUrl && (
+      {recipe.imageUrl && (
+        <div className="container mx-auto mt-10 max-w-6xl px-4 print:max-w-md">
           <RecipePhoto
             src={recipe.imageUrl}
+            title={recipe.title}
             alt={recipe.title}
             priority
             sizes="(max-width: 1200px) 100vw, 1152px"
             className="aspect-[16/9] rounded-2xl md:aspect-[21/9]"
           />
-        )}
-        {facts.length > 0 && (
-          <dl className="mt-6 grid grid-cols-2 gap-y-4 md:grid-cols-4">
+        </div>
+      )}
+      {facts.length > 0 && (
+        <div className="container mx-auto mt-8 max-w-5xl px-4">
+          <dl className="grid grid-cols-2 gap-y-4 md:grid-cols-4">
             {facts.map((f) => (
               <div key={f.label} className="border-l-2 border-primary/70 pl-4">
                 <dt className="text-sm text-muted-foreground">{f.label}</dt>
@@ -340,26 +321,22 @@ function RecipeDetailContent() {
               </div>
             ))}
           </dl>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="container mx-auto mt-14 grid max-w-5xl gap-12 px-4 md:grid-cols-[18rem_1fr]">
         <section className="min-w-0 md:sticky md:top-24 md:self-start">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="font-display text-2xl font-bold tracking-tight">Съставки</h2>
-            <Segmented label="Количества" options={SCALES} value={scale} onChange={setScale} />
+          <h2 className="font-display text-2xl font-bold tracking-tight">Съставки</h2>
+          {servings && <p className="hidden print:block">За {peopleLabel(Math.round(servings * scale))}</p>}
+          <div className="mt-3 flex flex-col items-start gap-2 print:hidden">
+            <PortionControl servings={servings} scale={scale} onChange={setScale} />
+            {servings && scale !== 1 && (
+              <p className="text-xs text-muted-foreground">
+                Преизчислено, по рецепта е за {peopleLabel(servings)}.
+              </p>
+            )}
+            {formatted.canConvert && <UnitsControl value={unitSystem} onChange={setUnitSystem} />}
           </div>
-          {formatted.canConvert && (
-            <div className="mt-3 flex items-center justify-between gap-3">
-              <span className="text-xs text-muted-foreground">Мерки</span>
-              <Segmented
-                label="Мерки"
-                options={UNIT_SYSTEMS}
-                value={unitSystem}
-                onChange={setUnitSystem}
-              />
-            </div>
-          )}
           <ul className="mt-5 flex flex-col gap-3">
             {ingredients.map((line, i) => (
               <li key={i} className="flex gap-3 leading-snug">
@@ -388,7 +365,7 @@ function RecipeDetailContent() {
             ))}
           </ol>
           {recipe.tags && recipe.tags.length > 0 && (
-            <div className="mt-12 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <div className="mt-12 flex flex-wrap items-center gap-2 text-sm text-muted-foreground print:hidden">
               Етикети
               {recipe.tags.map((tag) => (
                 <Link
@@ -404,21 +381,27 @@ function RecipeDetailContent() {
         </section>
       </div>
 
-      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+      <AlertDialog open={showDeleteDialog} onOpenChange={(open) => !deleting && setShowDeleteDialog(open)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Да изтрия ли рецептата?</AlertDialogTitle>
+            <AlertDialogTitle>Да изтрия ли „{recipe.title}“?</AlertDialogTitle>
             <AlertDialogDescription>
-              Не може да се върне. Рецептата се изтрива завинаги.
+              Изтрива се завинаги, също и от плановете и любимите на всички.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Отказ</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>Отказ</AlertDialogCancel>
             <AlertDialogAction
-              onClick={handleDelete}
+              onClick={(e) => {
+                // Stay open until it's really gone, so a failure can be retried
+                e.preventDefault();
+                void handleDelete();
+              }}
+              disabled={deleting}
               className="bg-destructive text-white hover:bg-destructive/90"
             >
-              Изтрий
+              {deleting && <Loader2 className="animate-spin" />}
+              {deleting ? "Изтривам…" : "Изтрий"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -451,7 +434,7 @@ function ClampedText({ text }: { text: string }) {
         ref={ref}
         className={cn(
           "whitespace-pre-line text-lg leading-relaxed text-muted-foreground",
-          !expanded && "line-clamp-3"
+          !expanded && "line-clamp-3 print:line-clamp-none"
         )}
       >
         {text}
@@ -460,7 +443,7 @@ function ClampedText({ text }: { text: string }) {
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="mt-1 text-sm font-medium text-primary hover:underline"
+          className="mt-1 text-sm font-medium text-primary hover:underline print:hidden"
         >
           {expanded ? "По-малко" : "Още"}
         </button>
@@ -469,10 +452,34 @@ function ClampedText({ text }: { text: string }) {
   );
 }
 
-export default function RecipeDetailClient() {
+/** The same words whether it's missing, deleted or somebody's private recipe. */
+export function RecipeNotFound() {
+  const pathname = usePathname();
+  return (
+    <div className="container mx-auto max-w-md px-4 py-24 text-center">
+      <h1 className="font-display text-2xl font-bold">Няма такава рецепта</h1>
+      <p className="mt-2 text-muted-foreground">Може да е лична или да не съществува.</p>
+      <div className="mt-6 flex flex-wrap justify-center gap-2">
+        <Button asChild variant="outline">
+          <Link href="/">
+            <ArrowLeft /> Към рецептите
+          </Link>
+        </Button>
+        <Unauthenticated>
+          <Button asChild>
+            <Link href={`/sign-in?redirect_url=${encodeURIComponent(pathname)}`}>Влез, ако е твоя</Link>
+          </Button>
+        </Unauthenticated>
+      </div>
+    </div>
+  );
+}
+
+/** `initial` is the public recipe as the server saw it; null for a private one. */
+export default function RecipeDetailClient(props: { id: string; initial: RecipeDetail | null }) {
   return (
     <Suspense>
-      <RecipeDetailContent />
+      <RecipeDetailContent {...props} />
     </Suspense>
   );
 }
