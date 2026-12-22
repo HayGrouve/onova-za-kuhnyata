@@ -6,7 +6,12 @@ import type { Change, OfflineState } from "./offline-list";
 /** Under `MAX_BATCH` in convex/shoppingList.ts. */
 export const SEND_AT_ONCE = 100;
 export const RETRY_MS = [2_000, 10_000, 60_000];
-/** A change that fails this often, while the server answers, never will succeed. */
+/**
+ * How often a change may fail before it's dropped, if the change is to blame:
+ * the server refused what is in it, or took another one in the meantime. When
+ * every change fails it's the server's doing (a broken deploy, say), and they
+ * all wait.
+ */
 export const MAX_TRIES = 4;
 
 type Refused = { index: number; reason: string }[];
@@ -22,6 +27,8 @@ type Options = {
   send: (changes: Change[]) => Promise<{ refused: Refused }>;
   /** Runs `work` unless another tab is sending; it would only repeat it. */
   alone: (work: () => Promise<void>) => Promise<void>;
+  /** Whether the server failed because of what is in the change. */
+  isRefusal: (error: unknown) => boolean;
   /** The server understood the change and said no, e.g. the list is full. */
   onRefused: (change: Change, reason: string) => void;
   /** Given up on. */
@@ -34,14 +41,16 @@ const waitAfter = (failures: number) => RETRY_MS[Math.min(Math.max(failures, 1),
 const itemsOf = (change: Change) => (change.kind === "add" ? [change.clientId] : change.items);
 
 /** Starts sending, now and whenever something is stored. Returns a function that stops it. */
-export function startSending({ store, userId, send, alone, onRefused, onDropped }: Options) {
+export function startSending({ store, userId, send, alone, isRefusal, onRefused, onDropped }: Options) {
   let isStopped = false;
   let isSending = false;
   /** In a row, of the server as a whole */
   let failures = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Changes that failed by themselves, and when to try each again */
-  const failed = new Map<string, { tries: number; again: number }>();
+  /** Requests with changes that went through */
+  let successes = 0;
+  /** Changes that failed by themselves, when to try each again, and `successes` when it first failed */
+  const failed = new Map<string, { tries: number; again: number; since: number }>();
   /** Was in a batch that failed, so it goes alone */
   const suspects = new Set<string>();
 
@@ -87,17 +96,20 @@ export function startSending({ store, userId, send, alone, onRefused, onDropped 
         for (const { id } of batch) suspects.add(id);
         if (batch.length > 1) continue;
         const [change] = batch;
-        const tries = (failed.get(change.id)?.tries ?? 0) + 1;
-        console.warn(`A shopping list change failed (try ${tries} of ${MAX_TRIES}):`, error);
-        if (tries < MAX_TRIES) {
-          failed.set(change.id, { tries, again: Date.now() + waitAfter(tries) });
-        } else {
+        const before = failed.get(change.id);
+        const tries = (before?.tries ?? 0) + 1;
+        const since = before?.since ?? successes;
+        console.warn(`A shopping list change failed (try ${tries}):`, error);
+        if (tries >= MAX_TRIES && (isRefusal(error) || successes > since)) {
           forget(batch);
           onDropped(change);
+        } else {
+          failed.set(change.id, { tries, again: Date.now() + waitAfter(tries), since });
         }
         continue;
       }
       failures = 0;
+      successes++;
       forget(batch);
       for (const { index, reason } of refused) if (batch[index]) onRefused(batch[index], reason);
     }

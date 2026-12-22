@@ -8,6 +8,7 @@ import { usePathname } from "next/navigation";
 import { useAuth, useClerk } from "@clerk/nextjs";
 import { useConvexAuth, useConvexConnectionState, useMutation, useQuery } from "convex/react";
 import type { FunctionArgs } from "convex/server";
+import { ConvexError } from "convex/values";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -103,6 +104,9 @@ export function OfflineSync() {
       userId,
       send: (changes) => sync({ changes: changes.map(toSend) }),
       alone,
+      // Convex's own check of the arguments has no type; production may hide its
+      // name, and then the change waits until another one goes through
+      isRefusal: (error) => error instanceof ConvexError || String(error).includes("ArgumentValidationError"),
       onRefused: (change, reason) => toast.error(`Не успях да ${wanted(change).what}`, { description: reason }),
       onDropped: (change) => {
         const { what, retry } = wanted(change);

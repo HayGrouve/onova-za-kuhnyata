@@ -26,6 +26,10 @@ function phone() {
     isDown: false,
     /** Ids of changes it always chokes on */
     bad: new Set<string>(),
+    /** Ids of changes it refuses to read */
+    invalid: new Set<string>(),
+    /** Answers a request without changes, but fails every one with some */
+    isBroken: false,
     refuses: new Set<string>(),
     /** Every request that had changes in it */
     requests: [] as string[][],
@@ -36,7 +40,8 @@ function phone() {
     const ids = changes.map(({ id }) => id);
     if (ids.length) server.requests.push(ids);
     if (server.delay) await new Promise((done) => setTimeout(done, server.delay));
-    if (server.isDown || ids.some((id) => server.bad.has(id))) throw new Error("Server Error");
+    if (ids.some((id) => server.invalid.has(id))) throw new Error("ArgumentValidationError");
+    if (server.isDown || (server.isBroken && ids.length > 0) || ids.some((id) => server.bad.has(id))) throw new Error("Server Error");
     server.saved.push(...ids);
     return { refused: ids.flatMap((id, index) => (server.refuses.has(id) ? [{ index, reason: "Пълен" }] : [])) };
   };
@@ -59,6 +64,7 @@ function phone() {
       userId,
       send,
       alone,
+      isRefusal: (error) => String(error).includes("ArgumentValidationError"),
       onRefused: (change, reason) => refused.push(`${change.id}: ${reason}`),
       onDropped: (change) => dropped.push(change.id),
     });
@@ -141,6 +147,44 @@ test("a change that always fails is passed by, tried a few times and dropped", a
   expect(dropped).toEqual(["add-bad"]);
   expect(server.requests.filter((ids) => ids.length === 1 && ids[0] === "add-bad")).toHaveLength(MAX_TRIES);
   expect(waiting()).toEqual([]);
+});
+
+test("when a broken deploy fails every change, all of them wait for the next one", async () => {
+  const { server, store, openTab, dropped, waiting } = phone();
+  store.add("ana", [add("before")]);
+  const tab = openTab();
+  await settle();
+  server.isBroken = true;
+  tab.store.add("ana", [add("a"), check("a"), add("b")]);
+  await settle(60 * 60_000);
+  expect(dropped).toEqual([]);
+  expect(waiting()).toEqual(["add-a", "check-a", "add-b"]);
+  server.isBroken = false;
+  await settle(2 * RETRY_MS[2]);
+  expect(server.saved).toEqual(["add-before", "add-a", "check-a", "add-b"]);
+  expect(dropped).toEqual([]);
+});
+
+test("a lone change that fails waits until another one shows the server works", async () => {
+  const { server, store, openTab, dropped, waiting } = phone();
+  server.bad.add("add-bad");
+  store.add("ana", [add("bad")]);
+  const tab = openTab();
+  await settle(60 * 60_000);
+  expect(waiting()).toEqual(["add-bad"]);
+  tab.store.add("ana", [add("a")]);
+  await settle(RETRY_MS[2]);
+  expect(server.saved).toEqual(["add-a"]);
+  expect(dropped).toEqual(["add-bad"]);
+});
+
+test("a change refused for what is in it is dropped even when it's the only one", async () => {
+  const { server, store, openTab, dropped } = phone();
+  server.invalid.add("add-bad");
+  store.add("ana", [add("bad")]);
+  openTab();
+  await settle(RETRY_MS[0] + RETRY_MS[1] + RETRY_MS[2]);
+  expect(dropped).toEqual(["add-bad"]);
 });
 
 test("a change that fails once is saved on the next try", async () => {
