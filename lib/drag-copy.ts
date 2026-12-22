@@ -19,7 +19,8 @@ export function dragAccessibility(
   return {
     announcements: {
       onDragStart: ({ active }) => `Държиш „${nameOf(active)}“.`,
-      onDragOver: ({ over }) => `${upperFirst(at(over))}.`,
+      // With the name: said right after the pick-up, it takes the place of that
+      onDragOver: ({ active, over }) => `„${nameOf(active)}“: ${at(over)}.`,
       onDragEnd: ({ active, over }) =>
         over ? `Пусна „${nameOf(active)}“: ${placeOf(over)}.` : `„${nameOf(active)}“ остана, където беше.`,
       onDragCancel: ({ active }) => `Отказано. „${nameOf(active)}“ остана, където беше.`,
@@ -30,5 +31,3 @@ export function dragAccessibility(
     },
   };
 }
-
-const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

@@ -20,8 +20,8 @@ test("moving with the keyboard is told in Bulgarian and without ids", () => {
   ];
   expect(said.slice(0, 4)).toEqual([
     "Държиш „Мусака“.",
-    "Петък, вечеря.",
-    "Тук не може да се пусне.",
+    "„Мусака“: петък, вечеря.",
+    "„Мусака“: тук не може да се пусне.",
     "Пусна „Мусака“: петък, вечеря.",
   ]);
   for (const words of said) expect(words).not.toMatch(/j57|Friday|dinner|draggable/);

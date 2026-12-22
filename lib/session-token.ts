@@ -64,6 +64,8 @@ export function createSessionToken({ sessionId, session, network, onLateToken }:
   /** Convex's `fetchAccessToken`: a token of this session, or null once it's over. */
   const fetch = ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
     endLast();
+    // Before anything listens: Clerk calls a new listener at once
+    if (isOver()) return Promise.resolve(null);
     return new Promise<string | null>((resolve) => {
       let isAnswered = false;
       let hasEnded = false;

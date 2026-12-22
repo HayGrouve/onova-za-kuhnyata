@@ -28,7 +28,12 @@ function browser() {
       sessionId,
       session: {
         currentId: () => clerk.current,
-        onChange: on(listeners.session),
+        // Like clerk-js 5: tells a new listener at once how things are
+        onChange: (listener) => {
+          const stop = on(listeners.session)(listener);
+          listener();
+          return stop;
+        },
         // Like clerk-js 5: whoever is signed in now, and null without a network
         getToken: async () => {
           const [who, n] = [clerk.current, ++clerk.calls];
@@ -69,6 +74,17 @@ async function signedInThenOffline() {
   phone.goOnline(false);
   return { ...phone, ana };
 }
+
+test("a session that is already over answers null and leaves nothing behind", async () => {
+  const { open, ask, signIn, listening, clerk } = browser();
+  const ana = open("ana");
+  signIn(null);
+  const answer = ask(ana);
+  await pass();
+  expect(answer.is).toBe(null);
+  expect(listening()).toBe(0);
+  expect(clerk.calls).toBe(0);
+});
 
 test("an outage longer than the token's life is waited out, and ends at once with the network", async () => {
   const { ana, ask, goOnline, late, listening } = await signedInThenOffline();
