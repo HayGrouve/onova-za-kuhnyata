@@ -13,6 +13,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { once, useSingleFlight } from "@/hooks/use-single-flight";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
+import { peopleLabel } from "@/lib/portions";
 import { isoDate, weekdayOf, WEEK_DAYS } from "@/lib/shopping-lines";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -32,9 +33,11 @@ type Props = {
   recipeId: Id<"recipes">;
   /** The recipe's title, for the dialog and the message */
   title: string;
+  /** For how many people, when the recipe says how many it feeds; the week is shopped for that many */
+  servings?: number;
 } & Pick<React.ComponentProps<typeof Button>, "variant" | "size" | "className">;
 
-export function PlanRecipeButton({ recipeId, title, ...button }: Props) {
+export function PlanRecipeButton({ recipeId, title, servings, ...button }: Props) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
@@ -59,7 +62,7 @@ export function PlanRecipeButton({ recipeId, title, ...button }: Props) {
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
-        <PickSlot recipeId={recipeId} title={title} onDone={() => setIsOpen(false)} />
+        <PickSlot recipeId={recipeId} title={title} servings={servings} onDone={() => setIsOpen(false)} />
       </DialogContent>
     </Dialog>
   );
@@ -70,7 +73,13 @@ function nextMeal(hour: number): (typeof MEALS)[number] {
   return hour < 10 ? "breakfast" : hour < 14 ? "lunch" : "dinner";
 }
 
-function PickSlot({ recipeId, title, onDone }: { recipeId: Id<"recipes">; title: string; onDone: () => void }) {
+function PickSlot({
+  recipeId,
+  title,
+  servings,
+  onDone,
+}: Pick<Props, "recipeId" | "title" | "servings"> & { onDone: () => void }) {
+  const what = servings ? `${title}, за ${peopleLabel(servings)}` : title;
   const plan = useQuery(api.mealPlans.getWeek, {});
   const addMeal = useMutation(api.mealPlans.add);
   const removeMeal = useMutation(api.mealPlans.remove);
@@ -87,10 +96,10 @@ function PickSlot({ recipeId, title, onDone }: { recipeId: Id<"recipes">; title:
 
   const [submit, isSaving] = useSingleFlight(async () => {
     try {
-      const id = await addMeal({ date: day, mealType: meal, recipeId });
+      const id = await addMeal({ date: day, mealType: meal, recipeId, servings });
       onDone();
       toast.success(`В плана: ${dayLabel(day).toLowerCase()}, ${mealTypeLabel(meal).toLowerCase()}`, {
-        description: title,
+        description: what,
         action: {
           label: "Отмени",
           onClick: once(() => removeMeal({ id }).catch(() => toast.error("Не успях да го махна от плана."))),
@@ -110,7 +119,7 @@ function PickSlot({ recipeId, title, onDone }: { recipeId: Id<"recipes">; title:
     <>
       <DialogHeader>
         <DialogTitle>Сложи в плана</DialogTitle>
-        <DialogDescription className="[overflow-wrap:anywhere]">{title}</DialogDescription>
+        <DialogDescription className="[overflow-wrap:anywhere]">{what}</DialogDescription>
       </DialogHeader>
       <Choice
         legend="Ден"
@@ -131,7 +140,7 @@ function PickSlot({ recipeId, title, onDone }: { recipeId: Id<"recipes">; title:
           `Там вече има: ${there.map((entry) => entry.recipeTitle ?? "недостъпна рецепта").join(", ")}.`}
       </p>
       <DialogFooter>
-        <Button size="lg" onClick={() => void submit()} disabled={isSaving}>
+        <Button size="lg" className="max-md:h-11" onClick={() => void submit()} disabled={isSaving}>
           {isSaving && <Loader2 className="animate-spin" />}
           Сложи
         </Button>
