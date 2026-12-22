@@ -504,7 +504,7 @@ export default function MealPlannerPage() {
         <h1 className="font-display text-3xl font-bold tracking-tight md:text-4xl">План за седмицата</h1>
 
         <div className="flex items-center gap-2 max-sm:w-full">
-          <Button variant="outline" className="max-md:h-11" onClick={handleAutoGenerate} disabled={isGenerating}>
+          <Button variant="outline" className="max-md:h-11" onClick={handleAutoGenerate} disabled={isGenerating || isOffline}>
             {isGenerating ? <Loader2 className="animate-spin" /> : <Sparkles className="text-primary" />}
             {isGenerating ? (
               "Пълня…"
@@ -514,7 +514,7 @@ export default function MealPlannerPage() {
               </span>
             )}
           </Button>
-          <Button className="max-md:h-11 max-sm:flex-1" onClick={() => setIsShopOpen(true)}>
+          <Button className="max-md:h-11 max-sm:flex-1" onClick={() => setIsShopOpen(true)} disabled={isOffline}>
             <ShoppingCart />
             <span>
               Пазарувай<span className="max-sm:sr-only"> за седмицата</span>
