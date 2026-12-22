@@ -291,14 +291,12 @@ describe("photo import", () => {
 });
 
 describe("whole-catalogue reads", () => {
-  test("pantry search and listAll work when the caller owns public and private recipes", async () => {
+  test("pantry search works when the caller owns public and private recipes", async () => {
     const { host, guest } = setup();
     await host.mutation(api.recipes.create, { ...baseRecipe, title: "Host public eggs" });
     await host.mutation(api.recipes.create, { ...baseRecipe, title: "Host private eggs", isPublic: false });
     await guest.mutation(api.recipes.create, { ...baseRecipe, title: "Guest private eggs", isPublic: false });
 
-    const all = await host.query(api.recipes.listAll, {});
-    expect(all.map((r) => r.title).sort()).toEqual(["Host private eggs", "Host public eggs"]);
     const pantry = await host.query(api.recipes.searchByIngredients, { ingredients: ["eggs"] });
     expect(pantry.map((r) => r.title).sort()).toEqual(["Host private eggs", "Host public eggs"]);
     const result = await host.mutation(api.mealPlans.autoGenerate, {});
@@ -522,7 +520,6 @@ describe("lists", () => {
     const lists = [
       (await t.query(api.recipes.list, { paginationOpts: page })).page,
       (await t.query(api.recipes.list, { search: "pancakes", paginationOpts: page })).page,
-      await host.query(api.recipes.listAll, {}),
       await t.query(api.recipes.listPublic, { userId: HOST.subject }),
     ];
     for (const [card] of lists) {

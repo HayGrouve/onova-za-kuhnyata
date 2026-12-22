@@ -549,20 +549,6 @@ export const list = query({
   },
 });
 
-// List all recipes for the authenticated user (simple list for dropdowns etc)
-export const listAll = query({
-  handler: async (ctx) => {
-    const userId = await getUserId(ctx);
-
-    if (!userId) {
-      return [];
-    }
-
-    const recipes = await takeWithinBudget(readableRecipes(ctx, userId));
-    return await Promise.all(recipes.map((recipe) => toCard(ctx, recipe, userId)));
-  },
-});
-
 /** Everything the recipe page and cook mode show. */
 async function toDetail(ctx: QueryCtx, recipe: Doc<"recipes">, userId: string | undefined) {
   return {

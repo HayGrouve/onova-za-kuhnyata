@@ -22,3 +22,24 @@ test("only ordinary web addresses are kept", () => {
 test("names the site", () => {
   expect(sourceHost("https://www.example.bg/musaka")).toBe("example.bg");
 });
+
+test("tracking and tokens are never published, what the page needs stays", () => {
+  const base = "https://example.bg/r";
+  for (const [query, kept] of [
+    ["id=12&utm_source=fb&utm_medium=x&fbclid=abc&gclid=1", "?id=12"],
+    ["UTM_Source=fb", ""],
+    ["p=123&recipe=musaka&page=2", "?p=123&recipe=musaka&page=2"],
+    ["token=abc&id=5", "?id=5"],
+    ["access_token=a&accessToken=b&accesstoken=c&api_key=d&apikey=e&key=f", ""],
+    ["sig=a&X-Amz-Signature=b&X-Amz-Credential=c&hash=ok", "?hash=ok"],
+    ["auth=a&authToken=b&oauth_token=c&author=ivan", "?author=ivan"],
+    ["session=a&sessionId=b&PHPSESSID=c&sid=d", ""],
+    ["user%5Ftoken=a&id=1", "?id=1"],
+    ["x=eyJhbGciOi.eyJzdWIi.c2ln&id=1", "?id=1"],
+    ["keyword=%D1%81%D0%BE%D0%BB&monkey=1&email=a%40b.bg", "?keyword=%D1%81%D0%BE%D0%BB&monkey=1"],
+    ["q=a+b&flag&&igshid=2", "?q=a+b&flag"],
+  ]) {
+    expect(cleanSourceUrl(`${base}?${query}`), query).toBe(base + kept);
+  }
+  expect(cleanSourceUrl("https://example.bg/r;jsessionid=AB12?id=1")).toBe("https://example.bg/r?id=1");
+});
