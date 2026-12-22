@@ -37,6 +37,10 @@ test("tracking and tokens are never published, what the page needs stays", () =>
     ["user%5Ftoken=a&id=1", "?id=1"],
     ["x=eyJhbGciOi.eyJzdWIi.c2ln&id=1", "?id=1"],
     ["keyword=%D1%81%D0%BE%D0%BB&monkey=1&email=a%40b.bg", "?keyword=%D1%81%D0%BE%D0%BB&monkey=1"],
+    ["authkey=a&accesskey=b&accessKey=c&sess=d&hmac=e&id=1", "?id=1"],
+    ["unlocked_article_code=1.ab.cd&smid=url", "?smid=url"],
+    ["u=ivan%40abv.bg&r=Ivan@abv.bg&x=ivan%2540abv.bg&ivan@abv.bg&id=1", "?id=1"],
+    ["at=@42.69,23.32&turkey=1&sessions=2", "?at=@42.69,23.32&turkey=1&sessions=2"],
     ["q=a+b&flag&&igshid=2", "?q=a+b&flag"],
   ]) {
     expect(cleanSourceUrl(`${base}?${query}`), query).toBe(base + kept);

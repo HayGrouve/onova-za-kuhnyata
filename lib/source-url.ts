@@ -10,10 +10,13 @@ const TRACKING =
 // Whose visit it was. Matched as a word inside the name ("access_token",
 // "sessionId", "X-Amz-Signature"), so "keyword" and "author" are left alone.
 const PRIVATE_WORDS = new Set([
-  "token", "key", "sig", "signature", "auth", "authorization", "session", "sessid", "sid", "secret",
+  "token", "key", "sig", "signature", "hmac", "auth", "authorization", "session", "sess", "sessid", "sid", "secret",
   "password", "passwd", "pass", "pwd", "jwt", "otp", "ticket", "nonce", "credential", "credentials", "email",
 ]);
-const PRIVATE_ENDING = /(?:token|apikey|sess(?:ion)?id|signature|password)$/i;
+const PRIVATE_ENDING = /(?:token|(?:api|auth|access|private|secret|session)key|sess(?:ion)?id|signature|hmac|password)$/i;
+// Codes that open a page for one subscriber's friends (nytimes.com)
+const PRIVATE_NAMES = /^unlocked_article_code$/i;
+const EMAIL = /[^\s@]+@[^\s@]+\.\p{L}{2,}/u;
 
 const words = (name: string) =>
   name
@@ -32,12 +35,16 @@ function shouldDrop(part: string): boolean {
     }
   };
   const name = decode(rawName);
+  const value = decode(rawValue.join("="));
   return (
     TRACKING.test(name) ||
     PRIVATE_ENDING.test(name) ||
+    PRIVATE_NAMES.test(name) ||
     words(name).some((word) => PRIVATE_WORDS.has(word)) ||
     // A signed token under any other name
-    /^eyJ[\w-]+\.[\w-]+\./.test(decode(rawValue.join("=")))
+    /^eyJ[\w-]+\.[\w-]+\./.test(value) ||
+    // Whose link it was, also when encoded twice
+    [name, value, decode(value)].some((text) => EMAIL.test(text))
   );
 }
 
