@@ -83,8 +83,13 @@ const USES = stems(`
   тава тавата тесто плънка заливка марината панировка паниране форма формата вкус аромат
 `);
 
-const SPREADING = stems("намазване");
-const SPREADS = stems("масло олио зехтин мас яйце жълтък");
+/** You butter a tin and fry in oil with the ordinary ones; "сирене за мазане" is a spread. */
+const PLAIN_FOR: [Set<string>, Set<string>][] = [
+  [stems("намазване мазане"), stems("масло олио зехтин мас яйце жълтък белтък")],
+  [stems("готвене"), stems("олио зехтин мас")],
+];
+/** Never plain, also when it says "с масло". */
+const SPREADS = stems("сирене сметана крем крема маргарин майонеза шоколад");
 
 function normal(line: string) {
   return line.toLowerCase().replace(/\s+/g, " ").trim();
@@ -121,8 +126,10 @@ export function productKey(line: string): string {
   for (const [, how, what] of text.matchAll(/(?<!\p{L})(в|във|без|за)\s+(\p{L}[\p{L}\s]*)/gu)) {
     const aside = foldText(what);
     if (how === "за" && aside.some((word) => USES.has(word))) continue;
-    // You butter a tin; "сирене за намазване" is a spread
-    if (how === "за" && aside.some((word) => SPREADING.has(word)) && named.some((w) => SPREADS.has(w))) continue;
+    const isPlain = PLAIN_FOR.some(
+      ([uses, products]) => aside.some((word) => uses.has(word)) && named.some((word) => products.has(word))
+    );
+    if (how === "за" && isPlain && !named.some((word) => SPREADS.has(word))) continue;
     if (aside.length) words.add(`${how === "във" ? "в" : how}:${aside.join(" ")}`);
   }
   // "мляко 3,6%", "брашно тип 500"
