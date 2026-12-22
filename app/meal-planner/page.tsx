@@ -2,7 +2,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { once, useSingleFlight } from "@/hooks/use-single-flight";
-import { useQuery, useMutation, useAction } from "convex/react";
+import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -28,7 +28,8 @@ import {
 import Link from "next/link";
 import { toast } from "sonner";
 import { MealSelector } from "@/components/meal-planner/MealSelector";
-import Image from "next/image";
+import { ShopWeekSheet } from "@/components/meal-planner/ShopWeekSheet";
+import { RecipePhoto } from "@/components/RecipeCard";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 import { ConvexError } from "convex/values";
 import {
@@ -54,26 +55,24 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { cn, pluralize } from "@/lib/utils";
+import { logFailure, sayOffline, useIsOffline, useOnlineAction, useOnlineMutation } from "@/hooks/use-online";
+import { NoConnection } from "@/components/offline/NoConnection";
+import { DRAG_ROLE, dragAccessibility } from "@/lib/drag-copy";
+import { OfflineNotice } from "@/components/offline/OfflineNotice";
+import { errorText } from "@/lib/error-text";
+import { cn } from "@/lib/utils";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
+import { plannedLabel, plannedRecipeHref } from "@/lib/portions";
+import { WEEK_DAYS } from "@/lib/shopping-lines";
 
 type PlannedMeal = Doc<"mealPlans"> & {
   recipeTitle?: string;
   recipeImage?: string | null;
 };
 
-const WEEK_DAYS = [
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-  "Sunday",
-];
 const MEAL_TYPES = ["Breakfast", "Lunch", "Dinner"];
 
-function todayName() {
+function todayName(): string {
   // getDay(): 0 = Sunday
   return WEEK_DAYS[(new Date().getDay() + 6) % 7];
 }
@@ -106,6 +105,7 @@ function DraggableMeal({
     useDraggable({
       id: meal._id,
       data: { meal },
+      attributes: { roleDescription: DRAG_ROLE },
     });
   // Undefined when the recipe was made private by its author
   const unavailable = meal.recipeTitle === undefined;
@@ -123,7 +123,7 @@ function DraggableMeal({
       ref={setNodeRef}
       style={style}
       className={cn(
-        "group relative flex items-center gap-2 rounded-md border bg-background p-1.5 pr-7 shadow-xs",
+        "group relative flex items-center gap-2 rounded-md border bg-background p-1.5 pr-7 shadow-xs touch:pr-12",
         isDragging && "opacity-60 shadow-lg"
       )}
     >
@@ -138,17 +138,15 @@ function DraggableMeal({
           ref={setActivatorNodeRef}
           {...attributes}
           aria-label={`Премести ${title}`}
-          className="relative h-9 w-9 shrink-0 overflow-hidden rounded bg-muted"
+          className="size-9 shrink-0 overflow-hidden rounded touch:size-11"
         >
-          {meal.recipeImage && (
-            <Image
-              src={meal.recipeImage}
-              alt=""
-              fill
-              sizes="36px"
-              className="pointer-events-none object-cover"
-            />
-          )}
+          <RecipePhoto
+            src={meal.recipeImage}
+            title={title}
+            alt=""
+            sizes="44px"
+            className="pointer-events-none size-full"
+          />
         </button>
         {unavailable ? (
           <span className="text-sm italic leading-tight text-muted-foreground line-clamp-2">
@@ -156,10 +154,11 @@ function DraggableMeal({
           </span>
         ) : (
           <Link
-            href={`/recipe/${meal.recipeId}`}
-            className="text-sm font-medium leading-tight line-clamp-2 hover:underline"
+            href={plannedRecipeHref(meal.recipeId, meal)}
+            className="group/link flex min-h-9 min-w-0 flex-1 flex-col justify-center text-sm leading-tight touch:min-h-11"
           >
-            {meal.recipeTitle}
+            <span className="line-clamp-2 font-medium group-hover/link:underline">{meal.recipeTitle}</span>
+            {plannedLabel(meal) && <span className="text-xs text-muted-foreground">{plannedLabel(meal)}</span>}
           </Link>
         )}
       </div>
@@ -167,7 +166,7 @@ function DraggableMeal({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            className="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+            className="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground touch:size-11 mouse:opacity-0 mouse:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
             aria-label={`Действия за ${title}`}
           >
             <MoreHorizontal className="h-3.5 w-3.5" />
@@ -237,7 +236,7 @@ function MealSlot({
       <button
         onClick={onAdd}
         className={cn(
-          "flex items-center justify-center gap-1 rounded-md border border-dashed py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary hover:text-primary",
+          "flex items-center justify-center gap-1 rounded-md border border-dashed py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary hover:text-primary touch:min-h-11",
           meals.length > 0 && "border-transparent"
         )}
         aria-label={`Добави ${mealTypeLabel(mealType).toLowerCase()} за ${dayLabel(day).toLowerCase()}`}
@@ -303,25 +302,36 @@ const collisionDetection: CollisionDetection = (args) => {
   return hits.length > 0 ? hits : rectIntersection(args);
 };
 
+const DRAG_ACCESSIBILITY = dragAccessibility(
+  ({ data }) => (data.current?.meal as PlannedMeal | undefined)?.recipeTitle ?? "недостъпна рецепта",
+  // "Friday:dinner" for a place in the plan, "tab:Friday" for a day on phones
+  ({ id }) => {
+    const [first, second] = String(id).split(":");
+    return first === "tab"
+      ? dayLabel(second).toLowerCase()
+      : `${dayLabel(first).toLowerCase()}, ${mealTypeLabel(second).toLowerCase()}`;
+  }
+);
+
 export default function MealPlannerPage() {
   const mealPlans = useQuery(api.mealPlans.getWeek, {});
 
-  const addMeal = useMutation(api.mealPlans.add);
-  const removeMeal = useMutation(api.mealPlans.remove);
-  const moveMeal = useMutation(api.mealPlans.move);
-  const addPlannedWeek = useMutation(api.shoppingList.addPlannedWeek);
-  const removeBatchFromShoppingList = useMutation(api.shoppingList.removeBatch);
-  const autoGenerate = useMutation(api.mealPlans.autoGenerate);
-  const generateMealPlanWithAI = useAction(api.ai.generateMealPlanWithAI);
-  const clearAll = useMutation(api.mealPlans.clearAll);
+  const addMeal = useOnlineMutation(api.mealPlans.add);
+  const removeMeal = useOnlineMutation(api.mealPlans.remove);
+  const moveMeal = useOnlineMutation(api.mealPlans.move);
+  const autoGenerate = useOnlineMutation(api.mealPlans.autoGenerate);
+  const generateMealPlanWithAI = useOnlineAction(api.ai.generateMealPlanWithAI);
+  const clearAll = useOnlineMutation(api.mealPlans.clearAll);
 
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedMealType, setSelectedMealType] = useState<string>("dinner");
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [showClearConfirmDialog, setShowClearConfirmDialog] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isShopOpen, setIsShopOpen] = useState(false);
 
   const isDesktop = useIsDesktop();
+  const isOffline = useIsOffline();
   const [mobileDay, setMobileDay] = useState(todayName);
   const today = todayName();
 
@@ -339,34 +349,34 @@ export default function MealPlannerPage() {
     ) ?? [];
 
   const openAdd = (day: string, mealType: string) => {
+    if (isOffline) return sayOffline();
     setSelectedDate(day);
     setSelectedMealType(mealType);
     setIsAddDialogOpen(true);
   };
 
   // The meal may already be gone (removed in another tab) or its recipe made private
-  const failed = (what: string) => () =>
-    toast.error(`Не успях да ${what}. Презареди и опитай пак.`);
+  const failed = (what: string, error: unknown) =>
+    void toast.error(`Не успях да ${what}`, { description: errorText(error, "Презареди и опитай пак.") });
 
   const handleRemove = async (meal: PlannedMeal) => {
     try {
       await removeMeal({ id: meal._id });
-    } catch {
-      return failed("махна ястието")();
+    } catch (error) {
+      return failed("махна ястието", error);
     }
     toast.success(`Махнах ${meal.recipeTitle ?? "ястието"}`, {
       action: {
         label: "Отмени",
         onClick: once(() =>
-          addMeal({ date: meal.date, mealType: meal.mealType, recipeId: meal.recipeId }).catch(
-            (error) =>
-              toast.error(
-                // e.g. "Your week is full"; otherwise the recipe went away
-                error instanceof ConvexError && typeof error.data === "string"
-                  ? error.data
-                  : "Тази рецепта вече не е достъпна."
-              )
-          )
+          addMeal({
+            date: meal.date,
+            mealType: meal.mealType,
+            recipeId: meal.recipeId,
+            servings: meal.servings,
+            scale: meal.scale,
+            // e.g. "Your week is full"; otherwise the recipe went away
+          }).catch((error) => toast.error(errorText(error, "Тази рецепта вече не е достъпна.")))
         ),
       },
     });
@@ -376,8 +386,8 @@ export default function MealPlannerPage() {
     try {
       await moveMeal({ id: meal._id, date: day, mealType: meal.mealType });
       toast.success(`Преместено в ${dayLabel(day).toLowerCase()}`);
-    } catch {
-      failed("преместя ястието")();
+    } catch (error) {
+      failed("преместя ястието", error);
     }
   };
 
@@ -390,8 +400,8 @@ export default function MealPlannerPage() {
           recipeId: recipeId as Id<"recipes">,
         });
         setIsAddDialogOpen(false);
-      } catch {
-        failed("добавя ястието")();
+      } catch (error) {
+        failed("добавя ястието", error);
       }
     }
   });
@@ -422,8 +432,8 @@ export default function MealPlannerPage() {
         date,
         mealType: mealType.toLowerCase(),
       });
-    } catch {
-      return failed("преместя ястието")();
+    } catch (error) {
+      return failed("преместя ястието", error);
     }
     if (overId.startsWith("tab:")) {
       toast.success(`Преместено в ${dayLabel(date).toLowerCase()}`);
@@ -461,7 +471,7 @@ export default function MealPlannerPage() {
       }
     } catch (error: unknown) {
       // 3. AI failed (timeout, rate limit, invalid JSON) -> Fallback
-      console.error("AI Generation Failed:", error);
+      logFailure("AI Generation Failed:", error);
       try {
         const fallbackResult = await autoGenerate({});
         if (fallbackResult?.count === 0) {
@@ -469,12 +479,16 @@ export default function MealPlannerPage() {
           toast.info(fallbackResult.message);
         } else if (fallbackResult) {
           toast.info(fallbackResult.message, {
-            description: "Планирането с AI не работи в момента, затова рецептите са избрани на случаен принцип.",
+            description: `${
+              error instanceof ConvexError && typeof error.data === "string"
+                ? error.data
+                : "Планирането с AI не работи в момента."
+            } Затова рецептите са избрани на случаен принцип.`,
           });
         }
-      } catch {
+      } catch (error) {
         toast.error("Не успях да напълня седмицата", {
-          description: "Опитай пак след минута или добавяй ястията едно по едно.",
+          description: errorText(error, "Опитай пак след минута или добавяй ястията едно по едно."),
         });
       }
     } finally {
@@ -482,84 +496,48 @@ export default function MealPlannerPage() {
     }
   };
 
-  const [handleAddToShoppingList, isShopping] = useSingleFlight(async () => {
-    if (!mealPlans) return;
-
-    let ids: Id<"shoppingList">[];
-    try {
-      ids = await addPlannedWeek({});
-    } catch (error) {
-      console.error("Failed to add the week to the shopping list:", error);
-      toast.error("Не успях да добавя седмицата в списъка за пазаруване", {
-        description:
-          error instanceof ConvexError && typeof error.data === "string"
-            ? error.data
-            : "Провери връзката си и опитай пак.",
-      });
-      return;
-    }
-
-    if (ids.length === 0) {
-      toast.info("Първо планирай ястия, за да пазаруваш за тях.");
-      return;
-    }
-
-    toast.success(
-      `Добавих ${pluralize(ids.length, "съставка", "съставки")} в списъка за пазаруване`,
-      {
-        action: ids?.length
-          ? {
-              label: "Отмени",
-              onClick: once(() => removeBatchFromShoppingList({ ids })),
-            }
-          : undefined,
-      }
-    );
-  });
-
   const handleClearAll = async () => {
-    await clearAll();
-    setShowClearConfirmDialog(false);
+    try {
+      await clearAll();
+    } catch (error) {
+      return failed("изчистя плана", error);
+    }
     toast.success("Планът е изчистен");
   };
 
   return (
     <div className="container mx-auto px-4 pb-16 pt-6 md:pt-10">
-      <div className="flex items-center justify-between gap-2 mb-6">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-x-2 gap-y-4">
         <h1 className="font-display text-3xl font-bold tracking-tight md:text-4xl">План за седмицата</h1>
 
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleAutoGenerate}
-            disabled={isGenerating}
-          >
+        <div className="flex items-center gap-2 max-sm:w-full">
+          <Button variant="outline" onClick={handleAutoGenerate} disabled={isGenerating || isOffline}>
+            {isGenerating ? <Loader2 className="animate-spin" /> : <Sparkles className="text-primary" />}
             {isGenerating ? (
-              <Loader2 className="h-4 w-4 animate-spin sm:mr-2" />
+              "Пълня…"
             ) : (
-              <Sparkles className="h-4 w-4 text-primary sm:mr-2" />
+              <span>
+                Напълни<span className="max-sm:sr-only"> седмицата</span>
+              </span>
             )}
-            {/* Icon-only on phones, but the text stays in the accessible name. */}
-            <span className="sr-only sm:not-sr-only">
-              {isGenerating ? "Пълня…" : "Напълни седмицата"}
-            </span>
           </Button>
-          <Button size="sm" onClick={() => void handleAddToShoppingList()} disabled={isShopping}>
-            <ShoppingCart className="h-4 w-4 sm:mr-2" />
-            <span className="sr-only sm:not-sr-only">Пазарувай за седмицата</span>
+          <Button className="max-sm:flex-1" onClick={() => setIsShopOpen(true)} disabled={isOffline}>
+            <ShoppingCart />
+            <span>
+              Пазарувай<span className="max-sm:sr-only"> за седмицата</span>
+            </span>
           </Button>
           {mealPlans && mealPlans.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Още действия">
+                <Button variant="ghost" size="icon" aria-label="Още действия">
                   <MoreHorizontal className="h-5 w-5" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem
                   variant="destructive"
-                  onSelect={() => setShowClearConfirmDialog(true)}
+                  onSelect={() => (isOffline ? sayOffline() : setShowClearConfirmDialog(true))}
                 >
                   <Trash2 className="h-4 w-4" />
                   Изчисти плана
@@ -570,14 +548,33 @@ export default function MealPlannerPage() {
         </div>
       </div>
 
-      {mealPlans === undefined ? (
+      {mealPlans && (
+        <OfflineNotice className="mb-4">
+          Това е планът, както е бил последно. За промени трябва интернет, а{" "}
+          <Link href="/shopping-list" className="font-medium underline underline-offset-4">
+            списъкът за пазаруване
+          </Link>{" "}
+          работи и без.
+        </OfflineNotice>
+      )}
+
+      {mealPlans === undefined && isOffline ? (
+        <NoConnection>
+          Планът се отваря само с интернет. <Link href="/shopping-list">Списъкът за пазаруване</Link> работи и без.
+        </NoConnection>
+      ) : mealPlans === undefined ? (
         <div className="space-y-2">
           {[...Array(7)].map((_, i) => (
             <Skeleton key={i} className="h-16 w-full" />
           ))}
         </div>
       ) : (
-        <DndContext sensors={sensors} collisionDetection={collisionDetection} onDragEnd={handleDragEnd}>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={collisionDetection}
+          onDragEnd={handleDragEnd}
+          accessibility={DRAG_ACCESSIBILITY}
+        >
           {isDesktop ? (
             <div className="rounded-lg border">
               <table className="w-full table-fixed border-collapse">
@@ -631,7 +628,7 @@ export default function MealPlannerPage() {
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="flex gap-1 rounded-lg bg-muted/50 p-1">
+              <div className="flex gap-1 rounded-lg bg-muted/50 p-1 max-[379px]:gap-0">
                 {WEEK_DAYS.map((day) => (
                   <DayTab
                     key={day}
@@ -680,6 +677,8 @@ export default function MealPlannerPage() {
         currentDate={selectedDate}
         currentMealType={selectedMealType}
       />
+
+      <ShopWeekSheet isOpen={isShopOpen} onClose={() => setIsShopOpen(false)} />
 
       <AlertDialog
         open={showClearConfirmDialog}

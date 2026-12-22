@@ -16,7 +16,7 @@ const ROW_BATCH = 200;
 /**
  * Erases one person: their recipes a batch at a time (each with its photo,
  * and other people's favourites and plans of it), then their favourites,
- * shopping list, meal plans and, unless `keepRateLimits`, their rate-limit
+ * shopping list, what was removed from it, meal plans and, unless `keepRateLimits`, their rate-limit
  * counters, and finally their `users` row. Reschedules itself until done.
  * Stray files are swept by the daily `storageCleanup.deleteOrphanUploads`.
  */
@@ -46,6 +46,7 @@ export const deleteUserData = internalMutation({
       ctx.db.query("favorites").withIndex("by_user", (q) => q.eq("userId", userId)).take(ROW_BATCH),
       ctx.db.query("shoppingList").withIndex("by_user", (q) => q.eq("userId", userId)).take(ROW_BATCH),
       ctx.db.query("mealPlans").withIndex("by_user_date", (q) => q.eq("userId", userId)).take(ROW_BATCH),
+      ctx.db.query("removedItems").withIndex("by_user_client", (q) => q.eq("userId", userId)).take(ROW_BATCH),
       keepRateLimits
         ? Promise.resolve([])
         : ctx.db.query("rateLimits").withIndex("by_user_action", (q) => q.eq("userId", userId)).take(ROW_BATCH),
@@ -62,7 +63,11 @@ export const deleteUserData = internalMutation({
       .query("users")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .collect();
-    for (const user of users) await ctx.db.delete(user._id);
+    for (const user of users) {
+      const photo = user.avatarStorageId;
+      if (photo && (await ctx.db.system.get(photo))) await ctx.storage.delete(photo);
+      await ctx.db.delete(user._id);
+    }
     return null;
   },
 });
@@ -113,17 +118,20 @@ export const recordUserDeleted = internalMutation({
 });
 
 /**
- * "Изтегли данните си": your recipes (with photo links), favourites,
- * shopping list and meal plans, for the client to save as JSON.
+ * "Изтегли данните си": your page, recipes (with photo links), favourites,
+ * shopping list with what was taken off it, and meal plans, for the client to
+ * save as JSON.
  */
 export const exportMyData = query({
   args: {},
   handler: async (ctx) => {
     const userId = await requireUserId(ctx);
-    const [recipes, favorites, shoppingList, mealPlans] = await Promise.all([
+    const [user, recipes, favorites, shoppingList, removedItems, mealPlans] = await Promise.all([
+      ctx.db.query("users").withIndex("by_userId", (q) => q.eq("userId", userId)).first(),
       ctx.db.query("recipes").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("favorites").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("shoppingList").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
+      ctx.db.query("removedItems").withIndex("by_user_client", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("mealPlans").withIndex("by_user_date", (q) => q.eq("userId", userId)).collect(),
     ]);
 
@@ -139,6 +147,13 @@ export const exportMyData = query({
 
     return {
       exportedAt: new Date().toISOString(),
+      profile: user && {
+        name: user.name,
+        email: user.email ?? null,
+        bio: user.bio ?? null,
+        // The link as saved, also one from another site that the app no longer shows
+        photoUrl: user.avatarStorageId ? await ctx.storage.getUrl(user.avatarStorageId) : (user.avatarUrl ?? null),
+      },
       recipes: await Promise.all(
         recipes.map(async (recipe) => ({
           id: recipe._id,
@@ -153,6 +168,8 @@ export const exportMyData = query({
           cookingTime: recipe.cookingTime ?? null,
           difficulty: recipe.difficulty ?? null,
           calories: recipe.calories ?? null,
+          servings: recipe.servings ?? null,
+          sourceUrl: recipe.sourceUrl ?? null,
           imageUrl: recipe.storageId ? await ctx.storage.getUrl(recipe.storageId) : null,
         }))
       ),
@@ -167,6 +184,15 @@ export const exportMyData = query({
         isChecked: item.isChecked,
         category: item.category ?? null,
         recipeId: item.recipeId ?? null,
+        planDate: item.planDate ?? null,
+      })),
+      // Kept for a month; most rows are only a device's id for the item
+      removedItems: removedItems.map((item) => ({
+        removedAt: new Date(item.removedAt).toISOString(),
+        clientId: item.clientId ?? null,
+        ingredient: item.ingredient ?? null,
+        recipeId: item.recipeId ?? null,
+        planDate: item.planDate ?? null,
       })),
       mealPlans: await Promise.all(
         mealPlans.map(async (plan) => ({
@@ -174,6 +200,8 @@ export const exportMyData = query({
           mealType: plan.mealType,
           recipeId: plan.recipeId,
           title: await titleOf(plan.recipeId),
+          servings: plan.servings ?? null,
+          scale: plan.scale ?? null,
         }))
       ),
     };

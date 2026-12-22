@@ -90,6 +90,15 @@ export function dayLabel(value: string) {
   return lookup(DAY_LABELS, value);
 }
 
+/** "45 мин", "1 ч 30 мин"; null when there's no time. */
+export function formatMinutes(minutes?: number) {
+  if (!minutes) return null;
+  if (minutes < 60) return `${minutes}\u00A0мин`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `${h}\u00A0ч ${m}\u00A0мин` : `${h}\u00A0ч`;
+}
+
 /** Hint next to the "Публична" switch: who sees the recipe as it is set now. */
 export const visibilityHint = (isPublic: boolean) =>
   isPublic

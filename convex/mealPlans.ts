@@ -1,10 +1,12 @@
 import { v, ConvexError } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { canReadRecipe } from "./access";
+import { RECIPE_LIMITS } from "../lib/constants";
+import { plannedAmount, validScale } from "../lib/portions";
+import { WEEK_DAYS } from "../lib/shopping-lines";
 import { readableRecipes, takeWithinBudget } from "./feed";
 import { getUserId, requireUserId } from "./lib/auth";
 
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const MEAL_TYPES = ["breakfast", "lunch", "dinner"];
 // Several meals per slot are fine, but keep the week bounded
 export const MAX_PLANNED_MEALS = 100;
@@ -12,7 +14,7 @@ export const MAX_PLANNED_MEALS = 100;
 /** Rejects slots the planner can't show; stored meal types are lowercase. */
 export function validSlot(date: string, mealType: string) {
   const type = mealType.toLowerCase();
-  if (!DAYS.includes(date) || !MEAL_TYPES.includes(type)) {
+  if (!(WEEK_DAYS as readonly string[]).includes(date) || !MEAL_TYPES.includes(type)) {
     throw new ConvexError("Няма такова място в плана.");
   }
   return { date, mealType: type };
@@ -43,8 +45,11 @@ export const getWeek = query({
         }
         return {
           ...meal,
-          recipeTitle: recipe?.title,
-          recipeImage: recipe?.storageId
+          servings: undefined,
+          scale: undefined,
+          ...plannedAmount(meal, recipe.servings),
+          recipeTitle: recipe.title,
+          recipeImage: recipe.storageId
             ? await ctx.storage.getUrl(recipe.storageId)
             : null,
         };
@@ -59,9 +64,20 @@ export const add = mutation({
     date: v.string(), // Day of week
     mealType: v.string(),
     recipeId: v.id("recipes"),
+    /** For how many people, when it isn't what the recipe is written for */
+    servings: v.optional(v.number()),
+    /** How much of it, for a recipe that doesn't say how many it feeds */
+    scale: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
+    const { servings, scale } = args;
+    if (servings !== undefined && !(Number.isInteger(servings) && servings >= 1 && servings <= RECIPE_LIMITS.servings)) {
+      throw new ConvexError(`Избери от 1 до ${RECIPE_LIMITS.servings} души.`);
+    }
+    if (scale !== undefined && validScale(scale, undefined) === null) {
+      throw new ConvexError("Избери ½×, 1×, 2× или 3×.");
+    }
     const slot = validSlot(args.date, args.mealType);
     const planned = await ctx.db
       .query("mealPlans")
@@ -78,6 +94,7 @@ export const add = mutation({
       userId,
       ...slot,
       recipeId: args.recipeId,
+      ...plannedAmount({ servings, scale }, recipe.servings),
     });
   },
 });
@@ -119,19 +136,10 @@ export const autoGenerate = mutation({
       .withIndex("by_user_date", (q) => q.eq("userId", userId))
       .collect();
 
-    const days = [
-      "Monday",
-      "Tuesday",
-      "Wednesday",
-      "Thursday",
-      "Friday",
-      "Saturday",
-      "Sunday",
-    ];
     const mealTypes = ["breakfast", "lunch", "dinner"];
     const newPlans = [];
 
-    for (const day of days) {
+    for (const day of WEEK_DAYS) {
       for (const type of mealTypes) {
         const hasPlan = existingPlans.some(
           (p) => p.date === day && p.mealType === type

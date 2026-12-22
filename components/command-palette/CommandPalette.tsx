@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ConvexError } from "convex/values";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
-import { useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 // recipes.list is built on merged index streams, whose pages must be pinned
 import { usePaginatedQuery } from "convex-helpers/react";
 import type { FunctionReturnType } from "convex/server";
@@ -46,6 +46,9 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { sayOffline, useIsOffline, useOnlineMutation } from "@/hooks/use-online";
+import { useListChanges } from "@/hooks/use-shopping-list";
+import { errorText } from "@/lib/error-text";
 import { cn, pluralize } from "@/lib/utils";
 import {
   DAYS,
@@ -57,10 +60,12 @@ import {
   useModKey,
 } from "./shared";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
+import { nextPlanned, plannedCookHref, plannedLabel, plannedRecipeHref } from "@/lib/portions";
 
 type RecipeRef = { _id: Id<"recipes">; title: string };
 type Page = { kind: "recipe" | "plan"; recipe: RecipeRef; prevSearch: string };
 type Overview = FunctionReturnType<typeof api.commandPalette.suggestions>;
+type Week = FunctionReturnType<typeof api.mealPlans.getWeek>;
 type Meal = NonNullable<Overview>["meals"][number];
 
 const NAV: { href: string; label: string; icon: LucideIcon; keywords: string }[] = [
@@ -140,20 +145,19 @@ export function CommandPalette() {
 
   // Subscribe lazily: nothing is fetched until the palette is used once.
   const overview = useQuery(api.commandPalette.suggestions, hasOpened ? {} : "skip");
+  // Has how many people each meal is for, which cook mode opens with
+  const week = useQuery(api.mealPlans.getWeek, hasOpened ? {} : "skip");
 
-  const addMeal = useMutation(api.mealPlans.add);
-  const removeMeal = useMutation(api.mealPlans.remove);
-  const addItem = useMutation(api.shoppingList.add);
-  const removeItem = useMutation(api.shoppingList.remove);
-  const addItems = useMutation(api.shoppingList.addBatch);
-  const removeItems = useMutation(api.shoppingList.removeBatch);
-  const toggleFavorite = useMutation(api.recipes.toggleFavorite);
+  const addMeal = useOnlineMutation(api.mealPlans.add);
+  const removeMeal = useOnlineMutation(api.mealPlans.remove);
+  const toggleFavorite = useOnlineMutation(api.recipes.toggleFavorite);
+  const shoppingList = useListChanges();
+  const isOffline = useIsOffline();
 
   const fail = (err: unknown) => {
-    console.error(err);
-    // Server validation messages (e.g. "Your week is full") are worth showing
-    const message = err instanceof ConvexError && typeof err.data === "string" ? err.data : null;
-    toast.error(message ?? "Нещо се обърка. Опитай пак.");
+    // Messages with words of their own ("Your week is full", no connection) are worth showing
+    if (!(err instanceof ConvexError)) console.error(err);
+    toast.error(errorText(err, "Нещо се обърка. Опитай пак."));
   };
 
   /** Close first so the palette feels instant, then do the work. */
@@ -165,7 +169,9 @@ export function CommandPalette() {
       .then(fn)
       .catch(fail);
   };
-  const go = (href: string) => run(() => router.push(href));
+  // Cook mode needs the server to open, see CookLink
+  const go = (href: string) =>
+    run(() => (isOffline && href.includes("/cook") ? sayOffline() : router.push(href)));
 
   const push = (kind: Page["kind"], recipe: RecipeRef) => {
     setPages((p) => [...p, { kind, recipe, prevSearch: search }]);
@@ -188,19 +194,21 @@ export function CommandPalette() {
     });
 
   const quickAdd = (ingredient: string) =>
-    run(async () => {
-      const id = await addItem({ ingredient });
+    run(() => {
+      const added = shoppingList.add([{ ingredient }]);
       toast.success(`Добавих „${ingredient}“ в списъка за пазаруване`, {
-        action: { label: "Отмени", onClick: () => void removeItem({ id }).catch(fail) },
+        action: { label: "Отмени", onClick: () => shoppingList.remove(added) },
       });
     });
 
   const addIngredients = (recipe: RecipeRef, ingredients: string[]) =>
-    run(async () => {
-      const ids = await addItems({ ingredients, recipeId: recipe._id });
-      toast.success(`Добавих ${pluralize(ids.length, "съставка", "съставки")} в списъка за пазаруване`, {
+    run(() => {
+      const added = shoppingList.add(
+        ingredients.map((ingredient) => ({ ingredient, recipeId: recipe._id, recipeTitle: recipe.title }))
+      );
+      toast.success(`Добавих ${pluralize(added.length, "съставка", "съставки")} в списъка за пазаруване`, {
         description: recipe.title,
-        action: { label: "Отмени", onClick: () => void removeItems({ ids }).catch(fail) },
+        action: { label: "Отмени", onClick: () => shoppingList.remove(added) },
       });
     });
 
@@ -217,10 +225,10 @@ export function CommandPalette() {
     });
 
   const placeholder = !page
-    ? "Търси рецепти и страници или напиши „добави мляко“…"
+    ? "Търси или „добави мляко“…"
     : page.kind === "recipe"
       ? "Какво искаш да направиш с нея?"
-      : "Избери ден и хранене… (напр. „чет вечеря“)";
+      : "Ден и хранене, напр. „чет вечеря“";
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -233,6 +241,7 @@ export function CommandPalette() {
           Търси рецепти, планирай ястия, добавяй в списъка за пазаруване или отиди на страница.
         </DialogDescription>
         <Command
+          label="Бързи действия"
           shouldFilter={false}
           loop
           onKeyDown={(e) => {
@@ -249,14 +258,14 @@ export function CommandPalette() {
                 type="button"
                 onClick={pop}
                 aria-label="Назад"
-                className="rounded p-1 hover:bg-accent hover:text-foreground"
+                className="grid shrink-0 place-items-center rounded p-1 hover:bg-accent hover:text-foreground touch:-my-1.5 touch:-ml-2 touch:size-11"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <span className="min-w-0 truncate">
                 {pages.map((p, i) => (
                   <span key={i}>
-                    {i > 0 && <span className="mx-1 opacity-60">›</span>}
+                    {i > 0 && <span className="mx-1">›</span>}
                     <span className={cn(i === pages.length - 1 && "font-medium text-foreground")}>
                       {p.kind === "recipe" ? p.recipe.title : "В плана"}
                     </span>
@@ -277,6 +286,7 @@ export function CommandPalette() {
               <RootPage
                 search={search}
                 overview={overview}
+                week={week}
                 onGo={go}
                 onRecipe={(r) => push("recipe", r)}
                 onQuickAdd={quickAdd}
@@ -286,6 +296,7 @@ export function CommandPalette() {
             {page?.kind === "recipe" && (
               <RecipePage
                 recipe={page.recipe}
+                week={week}
                 search={search}
                 onGo={go}
                 onPlan={() => push("plan", page.recipe)}
@@ -322,6 +333,7 @@ function useDebounced<T>(value: T, ms: number) {
 function RootPage({
   search,
   overview,
+  week,
   onGo,
   onRecipe,
   onQuickAdd,
@@ -329,6 +341,7 @@ function RootPage({
 }: {
   search: string;
   overview: Overview | undefined;
+  week: Week | undefined;
   onGo: (href: string) => void;
   onRecipe: (r: RecipeRef) => void;
   onQuickAdd: (ingredient: string) => void;
@@ -417,7 +430,7 @@ function RootPage({
   // ---- No query: suggestions -------------------------------------------
   if (!q) {
     // Wait for the first load so the top suggestion (not "Go to") gets selected.
-    if (overview === undefined) {
+    if (overview === undefined || week === undefined) {
       return (
         <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" /> Зареждам…
@@ -425,12 +438,12 @@ function RootPage({
       );
     }
     const today = todayName();
-    const upNext = (overview?.meals ?? [])
-      .filter((m) => m.day === today)
+    const upNext = week
+      .filter((m) => m.date === today && m.recipeTitle)
       .sort(
         (a, b) =>
-          MEAL_TYPES.indexOf(a.mealType as (typeof MEAL_TYPES)[number]) -
-          MEAL_TYPES.indexOf(b.mealType as (typeof MEAL_TYPES)[number])
+          MEAL_TYPES.indexOf(a.mealType.toLowerCase() as (typeof MEAL_TYPES)[number]) -
+          MEAL_TYPES.indexOf(b.mealType.toLowerCase() as (typeof MEAL_TYPES)[number])
       );
     const recent = (overview?.myRecipes ?? []).slice(0, 5);
     return (
@@ -441,11 +454,11 @@ function RootPage({
               <CommandItem
                 key={m._id}
                 value={`upnext:${m._id}`}
-                onSelect={() => onGo(`/recipe/${m.recipe._id}/cook`)}
+                onSelect={() => onGo(plannedCookHref(m.recipeId, m))}
               >
                 <CookingPot />
                 <span className="truncate">
-                  Готви <span className="font-medium">{m.recipe.title}</span>
+                  Готви <span className="font-medium">{m.recipeTitle}</span>
                 </span>
                 <CommandShortcut className="tracking-normal">{mealTypeLabel(m.mealType)}</CommandShortcut>
               </CommandItem>
@@ -523,6 +536,7 @@ function RootPage({
 
 function RecipePage({
   recipe,
+  week,
   search,
   onGo,
   onPlan,
@@ -530,6 +544,7 @@ function RecipePage({
   onFavorite,
 }: {
   recipe: RecipeRef;
+  week: Week | undefined;
   search: string;
   onGo: (href: string) => void;
   onPlan: () => void;
@@ -538,20 +553,25 @@ function RecipePage({
 }) {
   const full = useQuery(api.recipes.get, { id: recipe._id });
   const count = full?.ingredients.length ?? 0;
+  // On the plan for 7: it opens for 7 from here too
+  const planned = nextPlanned(week ?? [], recipe._id, todayName());
+  const plannedFor = planned && plannedLabel(planned);
 
   const items = [
     {
       id: "open",
       label: "Отвори рецептата",
       icon: BookOpen,
-      onSelect: () => onGo(`/recipe/${recipe._id}`),
+      hint: plannedFor ?? "",
+      onSelect: () => onGo(plannedRecipeHref(recipe._id, planned)),
     },
     {
       id: "cook",
       label: "Готви",
       icon: CookingPot,
-      hint: "стъпка по стъпка",
-      onSelect: () => onGo(`/recipe/${recipe._id}/cook`),
+      hint: plannedFor ?? "стъпка по стъпка",
+      // Not planned: cook mode picks up where it was left
+      onSelect: () => onGo(planned ? plannedCookHref(recipe._id, planned) : `/recipe/${recipe._id}/cook`),
     },
     { id: "plan", label: "Сложи я в плана…", icon: CalendarPlus, hint: "ден и хранене", onSelect: onPlan },
     {
@@ -579,7 +599,7 @@ function RecipePage({
           <CommandItem key={id} value={id} disabled={disabled} onSelect={onSelect}>
             <Icon className={cn(id === "fav" && full?.isFavorite && "fill-primary text-primary")} />
             {label}
-            {hint && <CommandShortcut className="tracking-normal">{hint}</CommandShortcut>}
+            {hint && <CommandShortcut className="shrink-0 tracking-normal">{hint}</CommandShortcut>}
           </CommandItem>
         ))}
       </CommandGroup>
@@ -617,7 +637,7 @@ function PlanPage({
               <span className="flex items-center gap-2">
                 {dayLabel(day)}
                 {isToday && (
-                  <span className="rounded bg-primary/10 px-1.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
+                  <span className="rounded bg-primary px-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary-foreground">
                     Днес
                   </span>
                 )}
@@ -635,12 +655,7 @@ function PlanPage({
                   onSelect={() => onPick(day, mt)}
                 >
                   <span className="w-20 shrink-0">{mealTypeLabel(mt)}</span>
-                  <span
-                    className={cn(
-                      "min-w-0 truncate text-xs text-muted-foreground",
-                      planned.length === 0 && "opacity-50"
-                    )}
-                  >
+                  <span className="min-w-0 truncate text-xs text-muted-foreground">
                     {planned.length ? `+ при ${planned.join(", ")}` : "празно"}
                   </span>
                 </CommandItem>

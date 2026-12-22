@@ -25,8 +25,13 @@ export default defineSchema({
     userId: v.optional(v.string()), // The 'subject' field from the identity, matching recipes.userId
     bio: v.optional(v.string()),
     avatarUrl: v.optional(v.string()),
+    // An uploaded photo; wins over avatarUrl
+    avatarStorageId: v.optional(v.id("_storage")),
+    // They took their photo down, so the Акаунт one must not come back by itself
+    avatarRemoved: v.optional(v.boolean()),
   })
     .index("by_userId", ["userId"])
+    .index("by_avatarStorageId", ["avatarStorageId"])
     .searchIndex("search_users", {
       searchField: "name",
     }),
@@ -43,6 +48,13 @@ export default defineSchema({
     cookingTime: v.optional(v.number()),
     difficulty: v.optional(v.string()), // "Easy" | "Medium" | "Hard"
     calories: v.optional(v.number()),
+    /** How many people the amounts are for */
+    servings: v.optional(v.number()),
+    /** The page it was imported from; http(s) only, see lib/source-url.ts */
+    sourceUrl: v.optional(v.string()),
+    // One id per form or import draft, so saving again after a lost
+    // connection finds the recipe instead of making a second one
+    draftId: v.optional(v.string()),
     authorName: v.optional(v.string()),
     searchText: v.optional(v.string()),
     // Set by each edit; the edit form sends the version it loaded so a save
@@ -58,6 +70,7 @@ export default defineSchema({
     .index("by_userId", ["userId"])
     .index("by_isPublic", ["isPublic"])
     .index("by_storageId", ["storageId"])
+    .index("by_userId_draftId", ["userId", "draftId"])
     .searchIndex("search_recipes", {
       searchField: "searchText",
       filterFields: ["userId", "isPublic", "difficulty"],
@@ -78,14 +91,45 @@ export default defineSchema({
     isChecked: v.boolean(),
     recipeId: v.optional(v.id("recipes")), // Optional link back to recipe
     category: v.optional(v.string()),
+    // Set on rows "Пазарувай за седмицата" added: the date of the meal they're
+    // for. Only these rows are ever replaced when it runs again.
+    planDate: v.optional(v.string()),
+    // The device's own id for an item added there, so one sent twice (the
+    // answer got lost, the page was reloaded) is still added once
+    clientId: v.optional(v.string()),
+    // When the tick last changed, so an older offline tick can't undo a newer one
+    checkedAt: v.optional(v.number()),
   })
     .index("by_user", ["userId"])
+    .index("by_user_client", ["userId", "clientId"])
     .index("by_recipe", ["recipeId"]),
+  // What must be remembered about rows gone from a shopping list; trimmed
+  // after a month (convex/cleanup.ts)
+  removedItems: defineTable({
+    userId: v.string(),
+    removedAt: v.number(),
+    // A device that never heard its item arrived sends it again; it must not
+    // come back after another device deleted it
+    clientId: v.optional(v.string()),
+    // A line bought for the plan, so shopping for the plan again before
+    // `planDate` doesn't ask for it twice
+    planDate: v.optional(v.string()),
+    recipeId: v.optional(v.id("recipes")),
+    ingredient: v.optional(v.string()),
+  })
+    .index("by_user_client", ["userId", "clientId"])
+    .index("by_user_plan", ["userId", "planDate"])
+    .index("by_removedAt", ["removedAt"]),
   mealPlans: defineTable({
     userId: v.string(),
-    date: v.string(), // YYYY-MM-DD
+    date: v.string(), // Day of the repeating week, e.g. "Monday"
     mealType: v.string(), // breakfast, lunch, dinner
     recipeId: v.id("recipes"),
+    // For how many people; without it, as many as the recipe is written for
+    servings: v.optional(v.number()),
+    // How much of a recipe that doesn't say how many it feeds, e.g. 2 for a
+    // double amount; without it, as written
+    scale: v.optional(v.number()),
   })
     .index("by_user_date", ["userId", "date"])
     .index("by_recipe", ["recipeId"]),

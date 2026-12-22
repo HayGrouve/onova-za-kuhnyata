@@ -15,9 +15,13 @@ export default async function ImportPage({
   const params = await searchParams;
   const first = (v?: string | string[]) => (Array.isArray(v) ? v[0] : v);
 
+  // Android's share sheet puts the link inside the text: "Мусака https://..."
+  const text = first(params.text);
+  const url = first(params.url) || text?.match(/https?:\/\/\S+/)?.[0];
+
   return (
     <div className="container mx-auto max-w-3xl px-4 pb-16 pt-6 md:pt-10">
-      <SmartImport initialUrl={first(params.url)} initialText={first(params.text)} />
+      <SmartImport initialUrl={url} initialText={url ? undefined : text} />
     </div>
   );
 }

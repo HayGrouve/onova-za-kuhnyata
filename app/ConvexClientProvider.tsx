@@ -1,10 +1,10 @@
 "use client";
 
 import { ReactNode, useMemo } from "react";
-import { Authenticated, ConvexReactClient } from "convex/react";
-import { ConvexProviderWithClerk } from "convex/react-clerk";
-import { ClerkProvider, useAuth } from "@clerk/nextjs";
+import { Authenticated, ConvexProviderWithAuth, ConvexReactClient } from "convex/react";
+import { ClerkProvider } from "@clerk/nextjs";
 import { UserSync } from "@/components/UserSync";
+import { useSessionToken } from "@/hooks/use-session-token";
 
 export default function ConvexClientProvider({
   children,
@@ -27,12 +27,12 @@ export default function ConvexClientProvider({
 
   return (
     <ClerkProvider publishableKey={clerkKey}>
-      <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
+      <ConvexProviderWithAuth client={convex} useAuth={useSessionToken}>
         <Authenticated>
           <UserSync />
         </Authenticated>
         {children}
-      </ConvexProviderWithClerk>
+      </ConvexProviderWithAuth>
     </ClerkProvider>
   );
 }

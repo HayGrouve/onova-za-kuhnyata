@@ -3,6 +3,36 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Sizes for fingers: phones (as wide as the bottom tab bar shows) and tablets.
+   The base components in components/ui are at least 44px there and compact for
+   a mouse, so pages don't set heights for it themselves. */
+@custom-variant touch {
+  @media (width < 48rem), (pointer: coarse) {
+    @slot;
+  }
+}
+/* The other way round, e.g. for what appears only under the pointer. */
+@custom-variant mouse {
+  @media (width >= 48rem) and (pointer: fine) {
+    @slot;
+  }
+}
+
+/* A control that looks small but takes taps on 44px around its middle. Leave
+   that much room between two of them. */
+@utility tap-area {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 2.75rem);
+    height: max(100%, 2.75rem);
+    transform: translate(-50%, -50%);
+  }
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -26,6 +56,7 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -63,6 +94,7 @@
   --accent: oklch(0.94 0 0);
   --accent-foreground: oklch(0.2 0 0);
   --destructive: oklch(0.5 0.19 22);
+  --destructive-foreground: oklch(0.99 0 0);
   --border: oklch(0.89 0 0);
   --input: oklch(0.89 0 0);
   --ring: oklch(0.56 0.2 30);
@@ -96,7 +128,8 @@
   --muted-foreground: oklch(0.7 0 0);
   --accent: oklch(0.24 0 0);
   --accent-foreground: oklch(0.965 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
+  --destructive: oklch(0.704 0.191 22.216); /* Also a text colour, so light, with dark text on it */
+  --destructive-foreground: oklch(0.15 0.02 22);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 14%);
   --ring: oklch(0.68 0.19 32);
@@ -157,5 +190,56 @@
   scrollbar-width: none;
   &::-webkit-scrollbar {
     display: none;
+  }
+}
+
+/* The running-timer bar sits on top of the tab bar (phones) or in the corner,
+   so the page and the save bar make room for it. */
+@media (max-width: 767px) {
+  html:has([data-timer-bar]) {
+    scroll-padding-bottom: 8rem;
+  }
+  body:has([data-timer-bar]) {
+    padding-bottom: 3.5rem;
+  }
+  body:has([data-timer-bar]) [data-sticky-actions] {
+    bottom: 7.5rem;
+  }
+}
+@media (min-width: 768px) {
+  body:has([data-sticky-actions]) [data-timer-bar] {
+    bottom: 5rem;
+  }
+}
+
+/* On paper: the recipe, without anything to press. */
+@media print {
+  html {
+    /* next-themes sets it inline; dark would colour the page margins */
+    color-scheme: light !important;
+    font-size: 12px;
+  }
+  :root,
+  .dark {
+    --background: #fff;
+    --foreground: #000;
+    --card: #fff;
+    --card-foreground: #000;
+    --muted: #fff;
+    --muted-foreground: #444;
+    --secondary: #fff;
+    --secondary-foreground: #000;
+    --border: #ccc;
+    --primary: #000;
+  }
+  header,
+  footer,
+  nav,
+  button,
+  [data-sonner-toaster] {
+    display: none !important;
+  }
+  li {
+    break-inside: avoid;
   }
 }

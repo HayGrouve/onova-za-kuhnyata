@@ -1,11 +1,14 @@
 "use client";
 
 // Cook mode error state (e.g. a malformed recipe id in the URL).
+import { useEffect } from "react";
 import Link from "next/link";
 import { ChefHat } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export default function CookModeError({ reset }: { error: Error; reset: () => void }) {
+export default function CookModeError({ error, reset }: { error: Error; reset: () => void }) {
+  useEffect(() => console.error(error), [error]);
+
   return (
     <div className="flex h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
       <ChefHat className="h-10 w-10 text-muted-foreground" />

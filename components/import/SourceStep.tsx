@@ -22,7 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn, hasFinePointer } from "@/lib/utils";
-import { EXAMPLE_CAPTION, hostname, looksLikeUrl, suggestsPastingText, type SourceKind } from "./lib";
+import { sourceHost } from "@/lib/source-url";
+import { EXAMPLE_CAPTION, looksLikeUrl, suggestsPastingText, type SourceKind } from "./lib";
 
 export type SourceError = { kind: SourceKind; message: string };
 
@@ -51,7 +52,7 @@ export function SourceStep(props: Props) {
     <div className="space-y-4">
       <div className="rounded-xl border bg-card p-4 shadow-xs md:p-6">
         <Tabs value={tab} onValueChange={(v) => onTabChange(v as SourceKind)}>
-          <TabsList className="grid h-10 w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="link" className="gap-1.5">
               <Link2 className="h-4 w-4" /> Линк
             </TabsTrigger>
@@ -78,7 +79,7 @@ export function SourceStep(props: Props) {
       <p className="text-center text-sm text-muted-foreground">
         Нямаш откъде?{" "}
         <Link href="/create" className="font-medium text-foreground underline-offset-4 hover:underline">
-          Напиши я сам
+          Напиши я
         </Link>
       </p>
     </div>
@@ -150,12 +151,11 @@ function LinkSource({ url, onUrlChange, onTextChange, onTabChange, onTextContext
           aria-label="Линк към рецептата"
           aria-invalid={empty || undefined}
           aria-describedby={empty ? "link-empty" : undefined}
-          className="h-10"
         />
         <Button
           type="button"
           variant="outline"
-          className="h-10 shrink-0"
+          className="shrink-0"
           onClick={pasteFromClipboard}
           aria-label="Постави линк"
         >
@@ -226,14 +226,14 @@ function TextSource({ text, onTextChange, textContextUrl, onTextContextUrlChange
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-medium underline underline-offset-4"
             >
-              {hostname(textContextUrl)} <ExternalLink className="h-3 w-3" />
+              {sourceHost(textContextUrl)} <ExternalLink className="h-3 w-3" />
             </a>
             , копирай съставките и стъпките и ги постави отдолу.
           </p>
           <button
             type="button"
             aria-label="Скрий съвета"
-            className="-m-1 rounded-full p-1 text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+            className="-m-1 grid place-items-center rounded-full p-1 text-muted-foreground hover:bg-foreground/10 hover:text-foreground touch:-m-3 touch:size-11"
             onClick={() => onTextContextUrlChange(null)}
           >
             <X className="h-4 w-4" />
@@ -265,7 +265,7 @@ function TextSource({ text, onTextChange, textContextUrl, onTextContextUrlChange
         {!text.trim() && (
           <button
             type="button"
-            className="font-medium text-primary hover:underline"
+            className="shrink-0 font-medium text-primary hover:underline touch:-my-2 touch:min-h-11"
             onClick={() => {
               // The example isn't from the blocked link, so don't credit it
               onTextContextUrlChange(null);
@@ -344,7 +344,6 @@ function PhotoSource({ photo, onPhotoChange, error, cooldown, onImport }: Props)
               type="button"
               size="icon"
               variant="secondary"
-              className="h-8 w-8"
               aria-label="Махни снимката"
               onClick={() => onPhotoChange(null)}
             >

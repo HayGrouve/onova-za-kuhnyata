@@ -6,11 +6,13 @@ import { v, ConvexError } from "convex/values";
 import { action, ActionCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
-import { PREDEFINED_TAGS } from "../lib/constants";
+import { PREDEFINED_TAGS, RECIPE_LIMITS } from "../lib/constants";
 import { arrayBufferToBase64, generateJsonFromParts, GeminiPart } from "./gemini";
 import { parsePublicUrl } from "./publicUrl";
 import { IMPORT_FETCH_QUOTA, rateLimitMessage } from "./rateLimit";
 import { requireUserId } from "./lib/auth";
+import { cleanSourceUrl } from "../lib/source-url";
+import { isPhotoType } from "./recipes";
 
 export type RecipeDraft = {
   title: string;
@@ -74,13 +76,21 @@ async function fetchWithLimit(
 
 // --- HTML helpers ---------------------------------------------------------
 
-function decodeEntities(text: string): string {
+/** The character for a numeric entity, or nothing for a broken code. */
+function fromCode(code: number): string {
+  // fromCodePoint throws outside the Unicode range; halves of a pair and NUL
+  // would make text the database refuses
+  const valid = code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
+  return valid ? String.fromCodePoint(code) : "";
+}
+
+export function decodeEntities(text: string): string {
   const named: Record<string, string> = {
     amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", frac12: "½", frac14: "¼", frac34: "¾", deg: "°", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", hellip: "…",
   };
   return text
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&#(\d+);/g, (_, n) => fromCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => fromCode(parseInt(n, 16)))
     .replace(/&([a-z]+\d*);/gi, (m, name) => named[name.toLowerCase()] ?? m);
 }
 
@@ -199,6 +209,34 @@ function imageFrom(value: unknown): string | undefined {
   return undefined;
 }
 
+/** An image address from the page, made absolute; nothing when it's broken. */
+export function resolveImageUrl(image: string | undefined, pageUrl: string): string | undefined {
+  if (!image?.trim()) return undefined;
+  try {
+    const url = new URL(image.trim(), pageUrl);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * How many people a published yield feeds: "4", "4 порции", ["4", "4 servings"].
+ * "24 cookies" and "1 loaf" say nothing about people.
+ */
+export function servingsFrom(value: unknown): number | undefined {
+  for (const item of Array.isArray(value) ? value : [value]) {
+    const text = String(item ?? "").trim();
+    const match =
+      text.match(/^(\d{1,3})(?:\s*[-\u2013]\s*\d{1,3})?$/) ??
+      text.match(/(\d{1,3})(?:\s*[-\u2013]\s*\d{1,3})?\s*(?:serving|portion|people|person|порци|душ|човек)/i) ??
+      text.match(/(?:serves|servings|порции|за)\s*:?\s*(\d{1,3})(?!\d)/i);
+    const people = match ? Number(match[1]) : 0;
+    if (people >= 1 && people <= RECIPE_LIMITS.servings) return people;
+  }
+  return undefined;
+}
+
 function flattenInstructions(value: unknown): string[] {
   if (typeof value === "string") {
     return value
@@ -265,13 +303,15 @@ function stringsFrom(value: unknown): string[] {
   return [];
 }
 
-function draftFromJsonLd(node: JsonObject, pageUrl: string, html: string): RecipeDraft {
+export function draftFromJsonLd(node: JsonObject, pageUrl: string, html: string): RecipeDraft {
   const ingredients = stringsFromLines(node.recipeIngredient ?? node.ingredients);
   const steps = flattenInstructions(node.recipeInstructions);
   const warnings: string[] = [];
   if (steps.length === 0) warnings.push("Страницата няма стъпки. Добави ги, преди да запазиш.");
   const nutrition = (node.nutrition ?? {}) as JsonObject;
-  const image = imageFrom(node.image) ?? metaContent(html, "og:image");
+  const imageUrl =
+    resolveImageUrl(imageFrom(node.image), pageUrl) ??
+    resolveImageUrl(metaContent(html, "og:image"), pageUrl);
 
   return {
     title: clean(node.name) || metaContent(html, "og:title") || UNTITLED,
@@ -281,7 +321,7 @@ function draftFromJsonLd(node: JsonObject, pageUrl: string, html: string): Recip
     cookingTime:
       durationToMinutes(node.totalTime) ??
       sumDefined(durationToMinutes(node.prepTime), durationToMinutes(node.cookTime)),
-    servings: firstNumber(node.recipeYield),
+    servings: servingsFrom(node.recipeYield),
     calories: firstNumber(nutrition.calories),
     tags: mapToPredefinedTags([
       ...stringsFrom(node.recipeCategory),
@@ -289,7 +329,7 @@ function draftFromJsonLd(node: JsonObject, pageUrl: string, html: string): Recip
       ...stringsFrom(node.keywords),
       ...stringsFrom(node.suitableForDiet),
     ]),
-    imageUrl: image ? new URL(image, pageUrl).toString() : undefined,
+    imageUrl,
     sourceUrl: pageUrl,
     method: "structured-data",
     warnings,
@@ -499,7 +539,6 @@ export const fromUrl = action({
       { text: `SOURCE:\n${text}` },
     ]);
     const draft = draftFromAi(raw, "ai-page");
-    const image = structured?.imageUrl ?? metaContent(html, "og:image");
     return finalizeDraft({
       ...draft,
       description: draft.description || structured?.description || "",
@@ -508,7 +547,7 @@ export const fromUrl = action({
       calories: structured?.calories ?? draft.calories,
       caloriesEstimated: structured?.calories === undefined && draft.caloriesEstimated,
       tags: draft.tags.length ? draft.tags : (structured?.tags ?? []),
-      imageUrl: image ? new URL(image, url).toString() : undefined,
+      imageUrl: structured?.imageUrl ?? resolveImageUrl(metaContent(html, "og:image"), url.toString()),
       sourceUrl: url.toString(),
       warnings: [
         node
@@ -547,11 +586,15 @@ export const fromPhoto = action({
     const blob = othersImage ? null : await ctx.storage.get(args.storageId);
     if (!blob) throw new ConvexError("Снимката не се качи. Опитай пак.");
     if (blob.size > MAX_IMAGE_BYTES) throw new ConvexError("Снимката е твърде голяма (до 5 MB).");
+    // Camera formats are fine to read from, even ones browsers don't show
+    if (!isPhotoType(blob.type) && !/^image\/hei[cf]/.test(blob.type)) {
+      throw new ConvexError("Това не е снимка. Избери JPG, PNG или WEBP.");
+    }
     await ctx.runMutation(internal.ai.checkRateLimit, { userId, actionName: "importRecipePhoto" });
 
     const parts: GeminiPart[] = [
       { text: extractionInstructions("the attached image (a cookbook page, a handwritten card, or a screenshot)") },
-      { inline_data: { mime_type: blob.type || "image/jpeg", data: arrayBufferToBase64(await blob.arrayBuffer()) } },
+      { inline_data: { mime_type: blob.type, data: arrayBufferToBase64(await blob.arrayBuffer()) } },
     ];
     return finalizeDraft(draftFromAi(await generateJsonFromParts(parts), "ai-photo"));
   },
@@ -567,6 +610,11 @@ export const save = action({
     cookingTime: v.optional(v.number()),
     difficulty: v.optional(v.string()),
     calories: v.optional(v.number()),
+    servings: v.optional(v.number()),
+    /** The page it came from, linked under the recipe. */
+    sourceUrl: v.optional(v.string()),
+    /** One per draft; saving it again updates the recipe it made. */
+    draftId: v.optional(v.string()),
     tags: v.array(v.string()),
     isPublic: v.boolean(),
     /** Remote image to copy into storage (from the source page). */
@@ -586,6 +634,11 @@ export const save = action({
     let storageId: string = args.imageStorageId ?? "";
     let format: string | undefined;
     let copiedImage: Id<"_storage"> | null = null;
+    // A retry after a lost connection: the recipe and its photo may be there
+    const saved = args.draftId
+      ? await ctx.runQuery(internal.recipes.savedDraft, { userId, draftId: args.draftId })
+      : null;
+    if (!storageId && args.imageUrl && saved?.storageId) storageId = saved.storageId;
     if (!storageId && args.imageUrl) {
       try {
         const { buffer, contentType } = await fetchWithLimit(
@@ -595,11 +648,10 @@ export const save = action({
           MAX_IMAGE_BYTES,
           "image/*"
         );
-        // SVG can carry scripts; keep raster images only
-        if (contentType.startsWith("image/") && !contentType.includes("svg")) {
+        if (isPhotoType(contentType)) {
           copiedImage = await ctx.storage.store(new Blob([buffer], { type: contentType }));
           storageId = copiedImage;
-          format = contentType.split("/")[1];
+          format = contentType.split(";")[0].split("/")[1];
         }
       } catch (error) {
         // The recipe is still worth saving without its photo
@@ -610,17 +662,21 @@ export const save = action({
     let recipeId: Id<"recipes">;
     try {
       recipeId = await ctx.runMutation(api.recipes.create, {
-      title: title.slice(0, 120),
-      description: args.description.trim().slice(0, 500),
-      ingredients,
-      steps,
-      storageId,
-      format,
-      tags: args.tags.filter((t) => TAGS.includes(t)),
-      isPublic: args.isPublic,
-      cookingTime: args.cookingTime,
-      difficulty: args.difficulty,
-      calories: args.calories,
+        title: title.slice(0, 120),
+        description: args.description.trim().slice(0, 500),
+        ingredients,
+        steps,
+        storageId,
+        format,
+        tags: args.tags.filter((t) => TAGS.includes(t)),
+        isPublic: args.isPublic,
+        cookingTime: args.cookingTime,
+        difficulty: args.difficulty,
+        calories: args.calories,
+        servings: args.servings,
+        // The address is only a credit: a bad one shouldn't stop the save
+        sourceUrl: args.sourceUrl ? (cleanSourceUrl(args.sourceUrl) ?? undefined) : undefined,
+        draftId: args.draftId,
       });
     } catch (error) {
       // Don't leave the copied photo behind when the recipe is rejected

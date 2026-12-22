@@ -2,12 +2,15 @@
 
 // Smart Import: source → working → review flow.
 import { useEffect, useRef, useState } from "react";
-import { useAction, useMutation } from "convex/react";
+import { useOnlineAction, useOnlineMutation } from "@/hooks/use-online";
+import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { RecipeDraft } from "@/convex/importRecipe";
+import { parsePublicUrl } from "@/convex/publicUrl";
 import { compressImage } from "@/lib/image-utils";
+import { uploadImage } from "@/lib/upload-image";
 import { SourceStep, type SourceError } from "./SourceStep";
 import { WorkingState, type WorkingStage } from "./WorkingState";
 import { ReviewStep } from "./ReviewStep";
@@ -31,10 +34,10 @@ type Phase =
 const NO_COOLDOWN: Record<SourceKind, number> = { link: 0, text: 0, photo: 0 };
 
 export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; initialText?: string }) {
-  const fromUrl = useAction(api.importRecipe.fromUrl);
-  const fromText = useAction(api.importRecipe.fromText);
-  const fromPhoto = useAction(api.importRecipe.fromPhoto);
-  const generateUploadUrl = useMutation(api.recipes.generateUploadUrl);
+  const fromUrl = useOnlineAction(api.importRecipe.fromUrl);
+  const fromText = useOnlineAction(api.importRecipe.fromText);
+  const fromPhoto = useOnlineAction(api.importRecipe.fromPhoto);
+  const generateUploadUrl = useOnlineMutation(api.recipes.generateUploadUrl, "repeat");
 
   const [phase, setPhase] = useState<Phase>({ name: "source" });
   const [tab, setTab] = useState<SourceKind>(initialText && !initialUrl ? "text" : "link");
@@ -73,6 +76,7 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
   useEffect(() => {
     // One-time sync from sessionStorage, which the server render can't see
     const restored = loadSession();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setHydrated(true);
     if (!restored) return;
     if (!initialUrl && !initialText) {
@@ -102,6 +106,13 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
   const runImport = async (kind: SourceKind) => {
     const id = ++runId.current;
     const stale = () => runId.current !== id;
+    if (kind === "link") {
+      try {
+        parsePublicUrl(url);
+      } catch (err) {
+        return setError({ kind, message: errorMessage(err) });
+      }
+    }
     setError(null);
     setPhase({ name: "working", kind, stage: kind === "photo" ? "uploading" : "reading" });
 
@@ -117,14 +128,7 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
         if (!photo) return;
         // Keep enough resolution for small print on a cookbook page
         const file = await compressImage(photo.file, 1600, 0.85).catch(() => photo.file);
-        const postUrl = await generateUploadUrl();
-        const response = await fetch(postUrl, {
-          method: "POST",
-          headers: { "Content-Type": file.type },
-          body: file,
-        });
-        if (!response.ok) throw new Error("Upload failed");
-        const { storageId } = (await response.json()) as { storageId: Id<"_storage"> };
+        const storageId = await uploadImage(file, generateUploadUrl);
         if (stale()) return;
         setPhase({ name: "working", kind, stage: "reading" });
         draft = await fromPhoto({ storageId });
@@ -191,6 +195,9 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
             ? "Поправи каквото не е наред и я запази в готварската си книга."
             : "Постави линк, текст или снимка. Ще прегледаш всичко, преди да се запази."}
         </p>
+        {phase.name !== "review" && (
+          <OfflineNotice className="mt-4">За да прочета рецептата, трябва интернет.</OfflineNotice>
+        )}
       </header>
 
       {phase.name === "source" && (

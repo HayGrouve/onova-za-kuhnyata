@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { ChefHat } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { difficultyLabel } from "@/lib/labels";
+import { difficultyLabel, formatMinutes } from "@/lib/labels";
 
 export interface RecipeCardData {
   _id: string;
@@ -14,14 +14,6 @@ export interface RecipeCardData {
   authorName?: string;
   cookingTime?: number;
   difficulty?: string;
-}
-
-export function formatMinutes(minutes?: number) {
-  if (!minutes) return null;
-  if (minutes < 60) return `${minutes}\u00A0мин`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return m ? `${h}\u00A0ч ${m}\u00A0мин` : `${h}\u00A0ч`;
 }
 
 /** A portrait photo tile: the photo carries the card, text sits underneath. */
@@ -46,6 +38,7 @@ export function RecipeCard({
       <Link href={`/recipe/${recipe._id}`} className="block">
         <RecipePhoto
           src={recipe.imageUrl}
+          title={recipe.title}
           // The link already reads the title; the photo would just repeat it
           alt=""
           priority={priority}
@@ -69,27 +62,45 @@ export function RecipeCard({
   );
 }
 
-/** Recipe photo with a quiet chef-hat fallback when there's no image or it fails to load. */
+/** Stands in for a missing photo: the dish's initial on a recipe card. */
+function NoPhoto({ title }: { title: string }) {
+  const initial = title.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase();
+  return (
+    <div aria-hidden className="absolute inset-0 bg-primary/[0.07] p-[6%] dark:bg-primary/[0.13]">
+      <div className="grid size-full place-items-center rounded-lg border border-primary/25 text-primary [container-type:size]">
+        {initial ? (
+          <span className="font-display text-[length:min(52cqmin,9rem)] font-extrabold leading-none tracking-tight">
+            {initial}
+          </span>
+        ) : (
+          <ChefHat className="size-10" strokeWidth={1.5} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Recipe photo, or the dish's initial when there's no photo or it fails to load. */
 export function RecipePhoto({
   src,
+  title,
   alt,
   sizes,
   priority,
   className,
 }: {
   src: string | null | undefined;
+  title: string;
   alt: string;
   sizes: string;
   priority?: boolean;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   return (
     <div className={cn("relative overflow-hidden bg-muted", className)}>
-      {!src || failed ? (
-        <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-muted to-accent text-muted-foreground/40">
-          <ChefHat className="size-10" strokeWidth={1.5} />
-        </div>
+      {!src || failed === src ? (
+        <NoPhoto title={title} />
       ) : (
         <Image
           src={src}
@@ -98,7 +109,7 @@ export function RecipePhoto({
           sizes={sizes}
           priority={priority}
           className="object-cover"
-          onError={() => setFailed(true)}
+          onError={() => setFailed(src)}
         />
       )}
     </div>

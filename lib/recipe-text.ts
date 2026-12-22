@@ -1,13 +1,39 @@
 // Text helpers for recipes, which store ingredients and steps as plain
 // strings: finding timers in steps and matching steps to ingredients. They
 // work heuristically. Scaling ingredient amounts lives in lib/quantities.ts.
-import { extractItemName } from "@/convex/categories";
-import { toWords } from "@/convex/ingredientMatch";
+import { foldText, foldWord, ingredientParts, isFiller } from "./bg-words";
+import { NUMBER as AMOUNT, parseNumber } from "./quantities";
 
 // --- Timers -----------------------------------------------------------------
 
-const TIME_PATTERN =
-  /(\d+(?:[.,]\d+)?)(?:\s*(?:-|–|to|до)\s*(\d+(?:[.,]\d+)?))?\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|секунди|секунда|сек|минути|минута|мин|часа|час|ч)(?!\p{L})/giu;
+const UNIT =
+  "seconds?|secs?|minutes?|mins?|hours?|hrs?|секунди|секунда|сек|минути|минута|мин|часа|час|ч";
+const SLASH = String.raw`\s{0,2}[/⁄]\s{0,2}`;
+// Whole, decimal or with a fraction: "1/2", "1 / 2", "1 1/2", "1½"
+const NUMBER = String.raw`(?:(?:\d+\s+)?\d+${SLASH}\d+|${AMOUNT})`;
+const FRACTION = String.raw`\d${SLASH}\d|[⅛¼⅓½⅔¾]`;
+
+// One amount and its unit: "10 мин", "6-8 минути", "2 и половина часа", "1 и 1/2 час",
+// "половин час", or the bare "час" that opens "час и половина"
+const TIME_PATTERN = new RegExp(
+  String.raw`(?:(?<!\d${SLASH})(?<number>${NUMBER})(?:\s*(?:-|–|to|до)\s*${NUMBER})?(?:\s+и\s+(?<part>половина|${FRACTION}))?\s*` +
+    String.raw`|(?<!\p{L})(?:(?<half>половин)\s+|(?:(?:един|една)\s+)?(?=(?:час|минута)\s+и\s)))` +
+    // "1 ч.л. сол" and "2 ч. ч. мляко" are spoons and cups
+    String.raw`(?<unit>${UNIT})(?!\p{L}|\.?\s?[лч](?!\p{L}))`,
+  "giu"
+);
+
+// What may stand between "1 час" and "5 минути" of one time. A full stop only
+// after a shortened unit: "Печи 1 час. 5 минути преди края…" is two times.
+const JOINT = /^\s*(?:(?:и|and)\s+)?$/iu;
+const JOINT_AFTER_SHORT = /^\.?\s*(?:(?:и|and)\s+)?$/iu;
+const SHORT_UNIT = /(?<!\p{L})(?:ч|мин|сек|hrs?|mins?|secs?)$/iu;
+const AND_MORE = new RegExp(String.raw`^\s+и\s+${NUMBER}(?:\s*(?:-|–|до)\s*${NUMBER})?\s*(?:мин|сек)`, "iu");
+// "1 час и половина", "1 час и ½", but not "1 час и ½ чаша мляко" or "1 час и 1/2 час"
+const AND_HALF = new RegExp(
+  String.raw`^\s+и\s+(?:половина(?!\p{L})|(?<part>${FRACTION})(?=\s*(?:$|[.,;:!?)]|(?:на|в|във|до|при|под|с|със|и|или|за|после|докато|като|без)\s)))`,
+  "iu"
+);
 
 const COOKING_VERBS = [
   "simmer", "bake", "boil", "cook", "fry", "sear", "roast", "rest", "marinate",
@@ -24,11 +50,70 @@ export type StepSegment =
   | { type: "text"; text: string }
   | { type: "timer"; text: string; seconds: number; label: string };
 
-function secondsFor(amount: number, unit: string): number {
+function secondsIn(unit: string): number {
   const u = unit.toLowerCase();
-  if (u.startsWith("h") || u.startsWith("ч")) return Math.round(amount * 3600);
-  if (u.startsWith("s") || u.startsWith("с")) return Math.round(amount);
-  return Math.round(amount * 60);
+  if (u.startsWith("h") || u.startsWith("ч")) return 3600;
+  if (u.startsWith("s") || u.startsWith("с")) return 1;
+  return 60;
+}
+
+/** "1 / 2" -> "1/2" */
+const tight = (number: string) => number.replace(/\s*([/⁄])\s*/, "$1");
+const partOf = (text: string) => (/половина/i.test(text) ? 0.5 : parseNumber(tight(text)));
+
+/** A slash is a fraction ("3/4 час") or, for some, a range ("10/12 минути", "3/4 мин"). */
+function amountOf(number: string, unitSeconds: number): number {
+  const slash = /^(\d+)[/⁄](\d+)$/.exec(tight(number));
+  if (!slash) return parseNumber(tight(number));
+  const [low, high] = [Number(slash[1]), Number(slash[2])];
+  if (low >= high) return NaN; // "24/7"
+  const isFraction = [2, 3, 4].includes(high) && (low === 1 || unitSeconds === 3600);
+  return isFraction ? low / high : low;
+}
+
+type Time = { start: number; end: number; seconds: number };
+
+/** Every time in a step; "1 час и 5 минути" is one, two of the same unit are two. */
+function findTimes(step: string): Time[] {
+  const times: Time[] = [];
+  // The unit of the last time, while a smaller one may still add to it
+  let openUnit = 0;
+  for (const match of step.matchAll(TIME_PATTERN)) {
+    const { number, half, part, unit } = match.groups!;
+    const size = secondsIn(unit);
+    const start = match.index;
+    let end = start + match[0].length;
+    const bare = !number && !half;
+    const amount = number ? amountOf(number, size) + (part ? partOf(part) : 0) : half ? 0.5 : 1;
+    let seconds = Math.round(amount * size);
+
+    const last = times.at(-1);
+    if (last && number && size < openUnit) {
+      const joint = SHORT_UNIT.test(step.slice(0, last.end)) ? JOINT_AFTER_SHORT : JOINT;
+      if (joint.test(step.slice(last.end, start))) {
+        last.end = end;
+        last.seconds += seconds;
+        openUnit = size;
+        continue;
+      }
+    }
+
+    const tail = AND_HALF.exec(step.slice(end));
+    if (tail && !half && !part) {
+      end += tail[0].length;
+      seconds += Math.round(size * partOf(tail.groups?.part ?? "половина"));
+      openUnit = 0;
+    } else {
+      // "час и 2 яйца" isn't a time: a bare unit needs minutes after it
+      if (bare && !AND_MORE.test(step.slice(end))) {
+        openUnit = 0;
+        continue;
+      }
+      openUnit = half || part ? 0 : size;
+    }
+    times.push({ start, end, seconds });
+  }
+  return times;
 }
 
 /** Name a timer after the cooking verb just before the time, e.g. "Simmer". */
@@ -50,18 +135,17 @@ function labelFor(textBefore: string, fallback: string): string {
 export function segmentStep(step: string, fallbackLabel = "Таймер"): StepSegment[] {
   const segments: StepSegment[] = [];
   let last = 0;
-  for (const match of step.matchAll(TIME_PATTERN)) {
-    const index = match.index ?? 0;
-    const seconds = secondsFor(Number(match[1].replace(",", ".")), match[3]);
-    if (seconds <= 0 || seconds > 24 * 3600) continue;
-    if (index > last) segments.push({ type: "text", text: step.slice(last, index) });
+  for (const { start, end, seconds } of findTimes(step)) {
+    // Also skips NaN
+    if (!(seconds > 0 && seconds <= 24 * 3600)) continue;
+    if (start > last) segments.push({ type: "text", text: step.slice(last, start) });
     segments.push({
       type: "timer",
-      text: match[0],
+      text: step.slice(start, end),
       seconds,
-      label: labelFor(step.slice(0, index), fallbackLabel),
+      label: labelFor(step.slice(0, start), fallbackLabel),
     });
-    last = index + match[0].length;
+    last = end;
   }
   if (last < step.length) segments.push({ type: "text", text: step.slice(last) });
   return segments;
@@ -78,41 +162,75 @@ export function formatDuration(totalSeconds: number): string {
 
 // --- Ingredients used in a step ---------------------------------------------
 
-const DESCRIPTORS = new Set([
-  "fresh", "large", "small", "medium", "ripe", "finely", "roughly", "thinly",
-  "chopped", "minced", "sliced", "diced", "grated", "crushed", "canned",
-  "ground", "dried", "melted", "plain", "whole", "extra", "virgin", "mixed",
-  "all", "purpose", "cold", "warm", "hot", "boneless", "skinless", "skin",
-  "on", "optional", "of", "to", "taste", "serve", "juice", "zest", "a", "the",
-]);
+const foldAll = (words: string) => new Set(words.split(" ").map(foldWord));
 
-/** Name variants to look for in step text: full name, head noun, first word. */
-function ingredientNames(line: string): string[][] {
-  const base = extractItemName(line)
-    .split(/,|\(|\bto serve\b|\bto taste\b/i)[0]
-    .replace(/^(juice|zest) of\s+(\d+\s+)?/i, "");
-  return base
-    .split(/\band\b|\bor\b|\//i)
-    .flatMap((part) => {
-      const words = toWords(part).filter((w) => !DESCRIPTORS.has(w) && !/^\d/.test(w));
-      if (words.length === 0) return [];
-      const variants = [words, [words[words.length - 1]]];
-      if (words.length > 1 && words[0].length >= 4) variants.push([words[0]]);
-      return variants;
+// Words that describe a product and never stand for it on their own: "червения
+// пипер" isn't about the red onion. Stems like "зелн" and "пилешк" are adjectives
+// by their ending; these are the ones that aren't, and the nouns that look alike.
+const ADJECTIVES = foldAll(
+  "кисел сладък горчив лют бял краве козе овче червен черен зелен жълт " +
+    "red green yellow white black brown sour sweet soy baking heavy dry vegetable bell cherry"
+);
+const NOUNS = foldAll("сирене брашно чесън морков корен праскова вино зърно праз");
+const isAdjective = (stem: string) =>
+  !NOUNS.has(stem) && (ADJECTIVES.has(stem) || /(ов|ев|ешк|ск|[^аеиоу]н)$/.test(stem));
+
+// Too general to say which ingredient a step means
+const VAGUE = foldAll("сос прах смес sauce powder mix");
+
+// A step says these for the ingredient itself
+const STEP_WORDS = new Map<string, string[]>(
+  (
+    [
+      ["посоли", ["сол"]],
+      ["посолете", ["сол"]],
+      ["осоли", ["сол"]],
+      ["намасли", ["масло"]],
+      ["набрашни", ["брашно"]],
+      ["мазнина", ["олио", "зехтин", "масло", "мас"]],
+      ["oil", ["зехтин"]],
+      ["маслиново", ["зехтин"]],
+    ] as [string, string[]][]
+  ).map(([said, meant]) => [foldWord(said), meant.map(foldWord)])
+);
+
+/**
+ * How well an ingredient fits each word of the step: 1 or more when the step
+ * names it in full (the number of words), 0.5 when only its noun is there
+ * ("лука" for "1 глава червен лук").
+ */
+function fitPerWord(step: string[][], line: string): number[] {
+  const fit = step.map(() => 0);
+  const has = (i: number, word: string) => step[i].includes(word);
+  for (const words of ingredientParts(line)) {
+    for (let start = 0; start + words.length <= step.length; start++) {
+      const span = words.map((_, k) => start + k);
+      if (words.every((word) => span.some((i) => has(i, word)))) {
+        for (const i of span) fit[i] = Math.max(fit[i], words.length);
+      }
+    }
+    const nouns = words
+      .filter((word, i) => !isAdjective(word) || (words.length === 1 && i === 0))
+      // "кисело мляко" may be just "млякото"
+      .map((word) => word.split("+").pop()!)
+      .filter((word) => !VAGUE.has(word));
+    step.forEach((_, i) => {
+      if (nouns.some((noun) => has(i, noun))) fit[i] = Math.max(fit[i], 0.5);
     });
-}
-
-function containsSequence(haystack: string[], needle: string[]) {
-  for (let i = 0; i <= haystack.length - needle.length; i++) {
-    if (needle.every((w, j) => haystack[i + j] === w)) return true;
   }
-  return false;
+  return fit;
 }
 
-/** Indices of the ingredient lines a step mentions. */
+/**
+ * Indices of the ingredient lines a step mentions. Where several fit the same
+ * word, the closest wins: "добави червения лук" is the red onion, not the
+ * spring onion, and "лука" is both when nothing tells them apart.
+ */
 export function ingredientsForStep(step: string, ingredients: string[]): number[] {
-  const stepWords = toWords(step);
-  return ingredients.flatMap((line, i) =>
-    ingredientNames(line).some((name) => containsSequence(stepWords, name)) ? [i] : []
-  );
+  const words = foldText(step)
+    .filter((word) => !isFiller(word))
+    .map((word) => [word, ...(STEP_WORDS.get(word) ?? [])]);
+  const fits = ingredients.map((line) => fitPerWord(words, line));
+  const best = words.map((_, i) => Math.max(0, ...fits.map((fit) => fit[i])));
+  return fits.flatMap((fit, line) => (fit.some((f, i) => f > 0 && f === best[i]) ? [line] : []));
 }

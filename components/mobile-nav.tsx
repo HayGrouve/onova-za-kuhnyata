@@ -56,7 +56,7 @@ export function MobileNav() {
                 )}
               </span>
               {label}
-              {!!badge && <span className="sr-only">, {badge} to buy</span>}
+              {!!badge && <span className="sr-only">, {badge} за купуване</span>}
             </Link>
           );
         })}

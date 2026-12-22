@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import confetti from "canvas-confetti";
@@ -27,6 +27,7 @@ import {
   TimerReset,
   X,
 } from "lucide-react";
+import { useSigningIn } from "@/hooks/use-signing-in";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
@@ -48,7 +49,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Toggle } from "@/components/ui/toggle";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   formatDuration,
@@ -56,17 +56,19 @@ import {
   segmentStep,
   type StepSegment,
 } from "@/lib/recipe-text";
-import { difficultyLabel } from "@/lib/labels";
+import { difficultyLabel, formatMinutes } from "@/lib/labels";
 import { cn, pluralize } from "@/lib/utils";
-import { formatIngredients, type UnitSystem } from "@/lib/quantities";
+import { LoadingOrOffline } from "@/components/offline/NoConnection";
+import { formatIngredients } from "@/lib/quantities";
+import { readScale, recipeHref, scaleLabel, validScale, writeScale } from "@/lib/portions";
+import { remainingSeconds, type CookTimer } from "@/lib/cook-timers";
 import { useUnitSystem } from "@/hooks/use-unit-system";
-import { remainingSeconds, TimerTray, useCookTimers, type CookTimer } from "./timers";
+import { PortionControl, UnitsControl } from "@/components/portion-control";
+import { TimerTray } from "./timers";
+import { cookTimers, useCookTimers } from "./timer-store";
 import { speak, useVoiceCommands, useVoiceSupported, type VoiceCommand } from "./voice";
 
 type Recipe = NonNullable<FunctionReturnType<typeof api.recipes.get>>;
-
-const SCALES = [0.5, 1, 2, 3] as const;
-const scaleLabel = (s: number) => (s === 0.5 ? "½×" : `${s}×`);
 
 // --- Persistence (per recipe, per tab) --------------------------------------
 
@@ -75,30 +77,45 @@ type SavedSession = {
   scale: number;
   checked: number[];
   completed: number[];
-  timers: CookTimer[];
 };
 
 const storageKey = (id: string) => `chef:proto-cook:${id}`;
 
-function loadSession(recipe: Recipe): SavedSession {
-  const fallback: SavedSession = { step: -1, scale: 1, checked: [], completed: [], timers: [] };
+/**
+ * Where to start: what was cooked last in this tab, with the amount chosen on
+ * the recipe page (?people= or ?scale=) and the step a timer leads back to
+ * (?step=) on top.
+ */
+function loadSession(recipe: Recipe, params: URLSearchParams): SavedSession {
+  const last = recipe.steps.length;
+  const chosen = readScale(params, recipe.servings);
+  const linked = Number(params.get("step"));
+  const linkedStep = Number.isInteger(linked) && linked >= 1 && linked <= last ? linked - 1 : null;
+  const fresh: SavedSession = { step: linkedStep ?? -1, scale: chosen ?? 1, checked: [], completed: [] };
   try {
     const raw = sessionStorage.getItem(storageKey(recipe._id));
-    if (!raw) return fallback;
+    if (!raw) return fresh;
     const s = JSON.parse(raw) as Partial<SavedSession>;
-    const m = recipe.steps.length;
-    // A finished session doesn't resume: "Start cooking" starts over
-    if (typeof s.step === "number" && s.step >= m) return fallback;
+    const scale = chosen ?? validScale(s.scale, recipe.servings) ?? 1;
+    // A finished session doesn't resume: "Започни да готвиш" starts over
+    if (typeof s.step === "number" && s.step >= last) return { ...fresh, scale };
     return {
-      step: typeof s.step === "number" ? Math.min(Math.max(s.step, -1), m) : -1,
-      scale: SCALES.includes(s.scale as (typeof SCALES)[number]) ? (s.scale as number) : 1,
+      step: linkedStep ?? (typeof s.step === "number" ? Math.max(s.step, -1) : -1),
+      scale,
       checked: (s.checked ?? []).filter((i) => i < recipe.ingredients.length),
-      completed: (s.completed ?? []).filter((i) => i < m),
-      timers: Array.isArray(s.timers) ? s.timers : [],
+      completed: (s.completed ?? []).filter((i) => i < last),
     };
   } catch {
-    return fallback;
+    return fresh;
   }
+}
+
+/** Keeps the address in step with the amount, so reloading or sharing it keeps the choice. */
+function syncAddress(scale: number, servings: number | undefined) {
+  const params = writeScale(new URLSearchParams(window.location.search), scale, servings, true);
+  params.delete("step");
+  const next = `?${params}`;
+  if (next !== window.location.search) window.history.replaceState(null, "", next);
 }
 
 // --- Wake lock: re-acquired whenever the tab becomes visible again ----------
@@ -138,78 +155,6 @@ function useWakeLock() {
 
 // --- Small pieces -----------------------------------------------------------
 
-function ScaleControl({
-  value,
-  onChange,
-  className,
-}: {
-  value: number;
-  onChange: (v: number) => void;
-  className?: string;
-}) {
-  return (
-    <ToggleGroup
-      type="single"
-      variant="outline"
-      size="sm"
-      value={String(value)}
-      onValueChange={(v) => v && onChange(Number(v))}
-      aria-label="Количества"
-      className={className}
-    >
-      {SCALES.map((s) => (
-        <ToggleGroupItem
-          key={s}
-          value={String(s)}
-          aria-label={`Количества ${scaleLabel(s)}`}
-          // Announced as radio buttons, so arrow keys should select, not just move focus
-          onFocus={() => s !== value && onChange(s)}
-          className="px-2.5 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-        >
-          {scaleLabel(s)}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
-  );
-}
-
-function UnitsControl({
-  value,
-  onChange,
-  className,
-}: {
-  value: UnitSystem;
-  onChange: (v: UnitSystem) => void;
-  className?: string;
-}) {
-  const options: { value: UnitSystem; label: string }[] = [
-    { value: "original", label: "Както е писано" },
-    { value: "metric", label: "Метрични" },
-  ];
-  return (
-    <ToggleGroup
-      type="single"
-      variant="outline"
-      size="sm"
-      value={value}
-      onValueChange={(v) => v && onChange(v as UnitSystem)}
-      aria-label="Мерки"
-      className={className}
-    >
-      {options.map((o) => (
-        <ToggleGroupItem
-          key={o.value}
-          value={o.value}
-          onFocus={() => o.value !== value && onChange(o.value)}
-          className="px-2.5 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-        >
-          {o.label}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
-  );
-}
-
 function IngredientChecklist({
   lines,
   indices,
@@ -234,7 +179,7 @@ function IngredientChecklist({
           <li key={i}>
             <label
               className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors hover:bg-muted/60",
+                "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors hover:bg-muted/60",
                 large ? "text-lg" : "text-sm",
                 highlight?.has(i) && !isChecked && "border-primary/40 bg-primary/5",
                 isChecked && "border-transparent bg-muted/40"
@@ -278,11 +223,11 @@ function TimerChip({
           : `Таймер ${segment.label}, ${TIMER_STATE[state as CookTimer["status"]]}, остават ${formatDuration(remainingSeconds(timer!, now))}`
       }
       className={cn(
-        "mx-0.5 inline-flex items-center gap-1.5 rounded-lg px-2 py-0 align-baseline font-semibold transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "mx-0.5 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 py-0 align-baseline font-semibold transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
         state === "idle" && "bg-primary/10 text-primary hover:bg-primary/20",
         state === "running" && "bg-primary text-primary-foreground",
         state === "paused" && "bg-primary/20 text-primary",
-        state === "done" && "motion-safe:animate-pulse bg-primary text-primary-foreground"
+        state === "done" && "bg-primary text-primary-foreground ring-4 ring-primary/30"
       )}
     >
       <Clock className="h-[0.8em] w-[0.8em] shrink-0" />
@@ -304,6 +249,8 @@ const TIMER_STATE: Record<CookTimer["status"], string> = {
 function ManualTimerButton({ onStart }: { onStart: (minutes: number) => void }) {
   const [open, setOpen] = useState(false);
   const [minutes, setMinutes] = useState("5");
+  // Closing gives focus back to the button, which would open its tooltip over the timers
+  const isReturning = useRef(false);
   const start = (m: number) => {
     // Cap at a day: huge values overflow the countdown display
     if (!Number.isFinite(m) || m <= 0 || m > MAX_TIMER_MINUTES) return;
@@ -313,16 +260,29 @@ function ManualTimerButton({ onStart }: { onStart: (minutes: number) => void }) 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip>
-        <TooltipTrigger asChild>
+        <TooltipTrigger
+          asChild
+          onFocus={(e) => {
+            if (isReturning.current) e.preventDefault();
+          }}
+        >
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Добави таймер">
+            <Button variant="ghost" size="icon" className="size-11" aria-label="Добави таймер">
               <TimerReset className="h-5 w-5" />
             </Button>
           </PopoverTrigger>
         </TooltipTrigger>
         <TooltipContent>Добави таймер</TooltipContent>
       </Tooltip>
-      <PopoverContent align="end" className="w-64">
+      <PopoverContent
+        align="end"
+        aria-label="Нов таймер"
+        className="w-64"
+        onCloseAutoFocus={() => {
+          isReturning.current = true;
+          setTimeout(() => (isReturning.current = false));
+        }}
+      >
         <form
           className="space-y-3"
           onSubmit={(e) => {
@@ -331,13 +291,13 @@ function ManualTimerButton({ onStart }: { onStart: (minutes: number) => void }) 
           }}
         >
           <p className="text-sm font-medium">Нов таймер</p>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             {[1, 3, 5, 10, 15, 30].map((m) => (
               <Button
                 key={m}
                 type="button"
                 variant="outline"
-                size="sm"
+                className="h-11"
                 onClick={() => start(m)}
                 aria-label={pluralize(m, "минута", "минути")}
               >
@@ -355,8 +315,9 @@ function ManualTimerButton({ onStart }: { onStart: (minutes: number) => void }) 
               value={minutes}
               onChange={(e) => setMinutes(e.target.value)}
               aria-label="Минути"
+              className="h-11"
             />
-            <Button type="submit">Пусни</Button>
+            <Button type="submit" className="h-11">Пусни</Button>
           </div>
         </form>
       </PopoverContent>
@@ -378,7 +339,7 @@ function VoiceToggle({
       <Tooltip>
         <TooltipTrigger asChild>
           <span tabIndex={0} className="inline-flex">
-            <Toggle disabled aria-label="Гласовото управление не е достъпно" className="h-9 w-9">
+            <Toggle disabled aria-label="Гласовото управление не е достъпно" className="size-11">
               <MicOff className="h-5 w-5" />
             </Toggle>
           </span>
@@ -394,7 +355,7 @@ function VoiceToggle({
           pressed={on}
           onPressedChange={onChange}
           aria-label="Гласово управление"
-          className="h-9 w-9 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+          className="size-11 rounded-full data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
         >
           <Mic className="h-5 w-5" />
         </Toggle>
@@ -406,25 +367,20 @@ function VoiceToggle({
   );
 }
 
-function formatMinutes(total: number) {
-  if (total < 60) return `${total}\u00A0мин`;
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  return m ? `${h}\u00A0ч ${m}\u00A0мин` : `${h}\u00A0ч`;
-}
-
 // --- Session ----------------------------------------------------------------
 
 function CookSession({ recipe }: { recipe: Recipe }) {
   const router = useRouter();
-  const [initial] = useState(() => loadSession(recipe));
+  const searchParams = useSearchParams();
+  const [initial] = useState(() => loadSession(recipe, searchParams));
   const [step, setStep] = useState(initial.step);
   const [scale, setScale] = useState(initial.scale);
   const [checked, setChecked] = useState(() => new Set(initial.checked));
   const [completed, setCompleted] = useState(() => new Set(initial.completed));
   const [sheetOpen, setSheetOpen] = useState(false);
   const [voiceOn, setVoiceOn] = useState(false);
-  const timers = useCookTimers(initial.timers, recipe.title);
+  const [timerNews, setTimerNews] = useState("");
+  const { timers, now } = useCookTimers();
   const wakeLockFailed = useWakeLock();
   const voiceSupported = useVoiceSupported();
   const mainRef = useRef<HTMLDivElement>(null);
@@ -459,14 +415,15 @@ function CookSession({ recipe }: { recipe: Recipe }) {
       scale,
       checked: [...checked],
       completed: [...completed],
-      timers: timers.timers,
     };
     try {
       sessionStorage.setItem(storageKey(recipe._id), JSON.stringify(data));
     } catch {
       // storage full / disabled: progress just isn't kept
     }
-  }, [recipe._id, step, scale, checked, completed, timers.timers]);
+  }, [recipe._id, step, scale, checked, completed]);
+
+  useEffect(() => syncAddress(scale, recipe.servings), [scale, recipe.servings]);
 
   // Each step starts at the top.
   useEffect(() => {
@@ -500,9 +457,9 @@ function CookSession({ recipe }: { recipe: Recipe }) {
 
   const timerBySource = useMemo(() => {
     const map = new Map<string, CookTimer>();
-    timers.timers.forEach((t) => t.sourceKey && map.set(t.sourceKey, t));
+    for (const t of timers) if (t.sourceKey && t.recipeId === recipe._id) map.set(t.sourceKey, t);
     return map;
-  }, [timers.timers]);
+  }, [timers, recipe._id]);
 
   const tapTimer = useCallback(
     (stepIndex: number, timerIndex: number) => {
@@ -514,19 +471,33 @@ function CookSession({ recipe }: { recipe: Recipe }) {
       if (existing?.status === "running") {
         toast(`${label} вече върви`);
       } else if (existing?.status === "paused") {
-        timers.resume(existing.id);
+        cookTimers.resume(existing.id);
       } else {
-        timers.start(label, seg.seconds, key);
-        toast.success(`${label}: ${formatDuration(seg.seconds)}, пуснат`);
+        cookTimers.start({
+          recipeId: recipe._id,
+          recipeTitle: recipe.title,
+          step: stepIndex,
+          sourceKey: key,
+          label,
+          seconds: seg.seconds,
+        });
+        // The new timer shows itself; a toast would only cover it
+        setTimerNews(`Таймерът е пуснат: ${label}, ${formatDuration(seg.seconds)}`);
       }
       return true;
     },
-    [segments, timerBySource, timers]
+    [segments, timerBySource, recipe._id, recipe.title]
   );
 
   const startManual = (minutes: number) => {
-    const label = step >= 0 && step < total ? `Таймер · стъпка ${step + 1}` : "Таймер";
-    timers.start(label, Math.round(minutes * 60));
+    const onStep = step >= 0 && step < total;
+    cookTimers.start({
+      recipeId: recipe._id,
+      recipeTitle: recipe.title,
+      step: onStep ? step : undefined,
+      label: onStep ? `Таймер · стъпка ${step + 1}` : "Таймер",
+      seconds: Math.round(minutes * 60),
+    });
   };
 
   const readCurrent = useCallback(() => {
@@ -620,25 +591,25 @@ function CookSession({ recipe }: { recipe: Recipe }) {
   const progress = finished ? 100 : onOverview ? 0 : ((step + 1) / (total + 1)) * 100;
   const currentIngredients = !onOverview && !finished ? stepIngredients[step] : [];
   const highlight = new Set(currentIngredients);
-  const runningCount = timers.timers.filter((t) => t.status !== "done").length;
+  const runningCount = timers.filter((t) => t.status !== "done").length;
 
   return (
     <div data-cook-mode className="flex h-dvh flex-col bg-background">
       {/* Header */}
       <header className="shrink-0 border-b bg-background">
-        <div className="flex items-center gap-1 px-2 py-2 sm:gap-2 sm:px-4">
-          <Button variant="ghost" size="icon" onClick={exit} aria-label="Излез от готвенето">
+        <div className="flex items-center py-1.5 pl-1 pr-2 sm:gap-2 sm:px-4">
+          <Button variant="ghost" size="icon" className="size-11 shrink-0" onClick={exit} aria-label="Излез от готвенето">
             <X className="h-5 w-5" />
           </Button>
           <div className="min-w-0 flex-1">
             <h1 className="truncate font-semibold leading-tight">{recipe.title}</h1>
-            <div className="flex min-w-0 items-center text-sm text-muted-foreground">
+            <div className="flex min-w-0 items-center text-sm text-muted-foreground max-[374px]:text-xs">
               {finished ? (
                 "Готово"
               ) : (
                 // Jump to any step without a permanent step list on screen
                 <DropdownMenu>
-                  <DropdownMenuTrigger className="-ml-1 flex items-center gap-0.5 rounded px-1 hover:bg-muted hover:text-foreground">
+                  <DropdownMenuTrigger className="relative z-[1] -my-2 flex shrink-0 items-center gap-0.5 rounded py-2 pr-1 hover:text-foreground touch:-my-3 touch:min-h-11">
                     {onOverview ? "Подготовка" : `Стъпка ${step + 1} от ${total}`}
                     <ChevronDown className="h-3.5 w-3.5" />
                   </DropdownMenuTrigger>
@@ -667,18 +638,18 @@ function CookSession({ recipe }: { recipe: Recipe }) {
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-              <span className="truncate">
-                {scale !== 1 && <span className="text-primary"> · {scaleLabel(scale)}</span>}
+              <span className="truncate whitespace-pre">
+                {scale !== 1 && <span className="text-primary"> · {scaleLabel(scale, recipe.servings)}</span>}
                 {wakeLockFailed && <span className="text-xs"> · Екранът може да заспи</span>}
               </span>
             </div>
           </div>
-          <ScaleControl value={scale} onChange={setScale} className="hidden md:flex" />
+          <PortionControl servings={recipe.servings} scale={scale} onChange={setScale} className="hidden md:flex" />
           <VoiceToggle supported={voiceSupported} on={voiceOn} onChange={setVoiceOn} />
           <ManualTimerButton onStart={startManual} />
           <Button
             variant="outline"
-            size="sm"
+            className="h-11 max-sm:w-11 max-sm:px-0 max-sm:has-[>svg]:px-0"
             onClick={() => setSheetOpen(true)}
             aria-label="Съставки"
           >
@@ -690,6 +661,9 @@ function CookSession({ recipe }: { recipe: Recipe }) {
         {/* Steps also change by swipe, keyboard and voice: announce where we are. */}
         <p className="sr-only" aria-live="polite">
           {finished ? "Готово" : onOverview ? "Подготовка" : `Стъпка ${step + 1} от ${total}`}
+        </p>
+        <p className="sr-only" aria-live="polite">
+          {timerNews}
         </p>
         {voiceOn && (
           <div role="status" className="flex items-center gap-2 bg-muted/50 px-4 py-1 text-xs text-muted-foreground">
@@ -705,8 +679,9 @@ function CookSession({ recipe }: { recipe: Recipe }) {
 
       {/* Running timers, under the header */}
       <TimerTray
-        api={timers}
-        className="flex shrink-0 gap-2 overflow-x-auto border-b bg-muted/30 px-3 py-2"
+        recipeId={recipe._id}
+        // Two fit on a phone; the third shows its top edge, so it's found
+        className="grid max-h-38 shrink-0 grid-cols-1 gap-2 overflow-y-auto border-b bg-muted/30 px-3 py-2 sm:flex sm:flex-wrap"
       />
 
       <div className="flex min-h-0 flex-1">
@@ -721,8 +696,8 @@ function CookSession({ recipe }: { recipe: Recipe }) {
           <div className="mx-auto w-full max-w-2xl px-5 py-8 sm:px-8 lg:py-12">
             {finished ? (
               <div className="flex flex-col items-center py-4 text-center motion-safe:animate-in fade-in zoom-in duration-500">
-                <div className="relative mb-8 aspect-video w-full max-w-md overflow-hidden rounded-xl shadow-2xl ring-4 ring-primary/20">
-                  {recipe.imageUrl ? (
+                {recipe.imageUrl ? (
+                  <div className="relative mb-8 aspect-video w-full max-w-md overflow-hidden rounded-xl shadow-2xl ring-4 ring-primary/20">
                     <Image
                       src={recipe.imageUrl}
                       alt={recipe.title}
@@ -730,29 +705,29 @@ function CookSession({ recipe }: { recipe: Recipe }) {
                       sizes="(max-width: 640px) 100vw, 448px"
                       className="object-cover"
                     />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-muted">
-                      <ChefHat className="h-20 w-20 text-muted-foreground/40" />
+                    <div className="absolute inset-0 flex items-end justify-center bg-gradient-to-t from-black/60 to-transparent pb-5">
+                      <span className="flex items-center gap-2 text-lg font-bold text-white">
+                        <PartyPopper className="h-6 w-6 text-yellow-400" /> Готово!
+                      </span>
                     </div>
-                  )}
-                  <div className="absolute inset-0 flex items-end justify-center bg-gradient-to-t from-black/60 to-transparent pb-5">
-                    <span className="flex items-center gap-2 text-lg font-bold text-white">
-                      <PartyPopper className="h-6 w-6 text-yellow-400" /> Completed!
-                    </span>
                   </div>
-                </div>
+                ) : (
+                  <span className="mb-8 grid size-28 place-items-center rounded-full bg-primary/10 text-primary">
+                    <PartyPopper className="size-12" strokeWidth={1.5} />
+                  </span>
+                )}
                 <h2 className="text-4xl font-bold text-primary md:text-5xl">Добър апетит!</h2>
                 <p className="mt-4 max-w-lg text-xl leading-relaxed text-muted-foreground">
-                  Сготви <span className="font-semibold text-foreground">{recipe.title}</span>. Време е да му се насладиш!
+                  Сготви <span className="font-semibold text-foreground">{recipe.title}</span>. Сега седни и хапни.
                 </p>
                 {runningCount > 0 && (
                   <p className="mt-3 text-sm text-muted-foreground">
-                    {runningCount === 1 ? "Един таймер още върви" : `${runningCount} таймера още вървят`}. Следи ги горе.
+                    {runningCount === 1 ? "Един таймер още върви" : `${runningCount} таймера още вървят`}. {runningCount === 1 ? "Следи го горе." : "Следи ги горе."}
                   </p>
                 )}
                 <div className="mt-10 flex w-full max-w-md flex-col gap-3 sm:flex-row">
                   <Button asChild size="lg" className="h-14 w-full text-lg sm:w-auto sm:flex-1">
-                    <Link href={`/recipe/${recipe._id}`}>Към рецептата</Link>
+                    <Link href={recipeHref(recipe._id, scale, recipe.servings)}>Към рецептата</Link>
                   </Button>
                   <Button asChild size="lg" variant="outline" className="h-14 w-full text-lg sm:w-auto sm:flex-1">
                     <Link href="/">Сготви нещо друго</Link>
@@ -789,7 +764,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
                     <p className="font-medium">Количества</p>
                     <p className="text-sm text-muted-foreground">Променят се навсякъде.</p>
                   </div>
-                  <ScaleControl value={scale} onChange={setScale} />
+                  <PortionControl servings={recipe.servings} scale={scale} onChange={setScale} />
                 </div>
 
                 {canConvert && (
@@ -820,10 +795,10 @@ function CookSession({ recipe }: { recipe: Recipe }) {
               </div>
             ) : (
               <article key={step}>
-                <p className="mb-4 text-sm font-semibold uppercase tracking-wide text-primary">
+                <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-primary">
                   Стъпка {step + 1}
                   <span className="font-normal text-muted-foreground"> от {total}</span>
-                </p>
+                </h2>
                 <p className="text-2xl leading-[1.6] sm:text-3xl sm:leading-[1.55]">
                   {(() => {
                     let t = -1;
@@ -836,7 +811,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
                           key={j}
                           segment={seg}
                           timer={timerBySource.get(`s${step}-t${timerIndex}`)}
-                          now={timers.now}
+                          now={now}
                           onTap={() => tapTimer(step, timerIndex)}
                         />
                       );
@@ -848,7 +823,9 @@ function CookSession({ recipe }: { recipe: Recipe }) {
                   <section className="mt-10">
                     <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
                       Ще ти трябват
-                      {scale !== 1 && <span className="ml-2 normal-case text-primary">количества {scaleLabel(scale)}</span>}
+                      {scale !== 1 && (
+                        <span className="ml-2 normal-case text-primary">{scaleLabel(scale, recipe.servings)}</span>
+                      )}
                     </h3>
                     <IngredientChecklist
                       lines={scaledLines}
@@ -876,10 +853,10 @@ function CookSession({ recipe }: { recipe: Recipe }) {
               </Button>
             ) : (
               <>
-                <Button variant="outline" size="lg" className="h-14 flex-1 text-lg" onClick={prev}>
+                <Button variant="outline" size="lg" className="h-14 min-w-1/3 px-5 text-lg" onClick={prev}>
                   <ArrowLeft className="h-5 w-5" /> {step === 0 ? "Подготовка" : "Назад"}
                 </Button>
-                <Button size="lg" className="h-14 flex-[2] text-lg" onClick={next}>
+                <Button size="lg" className="h-14 flex-1 text-lg" onClick={next}>
                   {step === total - 1 ? (
                     <>
                       Готово <Check className="h-5 w-5" />
@@ -905,7 +882,7 @@ function CookSession({ recipe }: { recipe: Recipe }) {
               {checked.size} от {recipe.ingredients.length} отметнати
             </SheetDescription>
             <div className="mt-2 flex flex-wrap gap-2">
-              <ScaleControl value={scale} onChange={setScale} />
+              <PortionControl servings={recipe.servings} scale={scale} onChange={setScale} />
               {canConvert && <UnitsControl value={unitSystem} onChange={setUnitSystem} />}
             </div>
           </SheetHeader>
@@ -934,13 +911,22 @@ function CookSession({ recipe }: { recipe: Recipe }) {
 
 export function CookMode({ id }: { id: string }) {
   const recipe = useQuery(api.recipes.get, { id: id as Id<"recipes"> });
+  const signingIn = useSigningIn();
 
-  if (recipe === undefined) {
+  // Until sign-in finishes, your own private recipe looks missing
+  if (recipe === undefined || (recipe === null && signingIn)) {
     return (
-      <div className="flex h-dvh items-center justify-center" aria-busy="true">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        <span className="sr-only">Зареждам рецептата…</span>
-      </div>
+      <LoadingOrOffline
+        className="pt-[20dvh]"
+        skeleton={
+          <div className="flex h-dvh items-center justify-center" aria-busy="true">
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+            <span className="sr-only">Зареждам рецептата…</span>
+          </div>
+        }
+      >
+        Рецептата се отваря само с интернет. <Link href="/shopping-list">Списъкът за пазаруване</Link> работи и без.
+      </LoadingOrOffline>
     );
   }
 

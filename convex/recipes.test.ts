@@ -291,14 +291,12 @@ describe("photo import", () => {
 });
 
 describe("whole-catalogue reads", () => {
-  test("pantry search and listAll work when the caller owns public and private recipes", async () => {
+  test("pantry search works when the caller owns public and private recipes", async () => {
     const { host, guest } = setup();
     await host.mutation(api.recipes.create, { ...baseRecipe, title: "Host public eggs" });
     await host.mutation(api.recipes.create, { ...baseRecipe, title: "Host private eggs", isPublic: false });
     await guest.mutation(api.recipes.create, { ...baseRecipe, title: "Guest private eggs", isPublic: false });
 
-    const all = await host.query(api.recipes.listAll, {});
-    expect(all.map((r) => r.title).sort()).toEqual(["Host private eggs", "Host public eggs"]);
     const pantry = await host.query(api.recipes.searchByIngredients, { ingredients: ["eggs"] });
     expect(pantry.map((r) => r.title).sort()).toEqual(["Host private eggs", "Host public eggs"]);
     const result = await host.mutation(api.mealPlans.autoGenerate, {});
@@ -388,5 +386,198 @@ describe("concurrent edits", () => {
       id, ...baseRecipe, storageId: undefined, title: "Tab A", description: "Tab B edit", baseVersion: fresh!.updatedAt,
     });
     expect((await host.query(api.recipes.get, { id }))?.description).toBe("Tab B edit");
+  });
+});
+
+describe("recipes without a photo or description", () => {
+  test("both can be left out, and a photo can be taken away later", async () => {
+    const { t, host } = setup();
+    const storageId = await storeFile(t);
+    const id = await host.mutation(api.recipes.create, { ...baseRecipe, description: "", storageId });
+    await host.mutation(api.recipes.update, { id, ...baseRecipe, description: "", storageId: "" });
+    const recipe = await host.query(api.recipes.get, { id });
+    expect(recipe).toMatchObject({ description: "", imageUrl: null });
+    expect(await t.run(async (ctx) => (await ctx.storage.get(storageId)) === null)).toBe(true);
+  });
+
+  test("SVG and files without a type are refused as photos", async () => {
+    const { t, host } = setup();
+    const store = (blob: Blob) => t.run((ctx) => ctx.storage.store(blob));
+    for (const blob of [new Blob(["<svg/>"], { type: "image/svg+xml" }), new Blob(["?"]), new Blob(["x"], { type: "text/html" })]) {
+      const storageId = await store(blob);
+      await expect(host.mutation(api.recipes.create, { ...baseRecipe, storageId })).rejects.toThrow(/JPG, PNG или WEBP/);
+    }
+  });
+});
+
+describe("servings and source", () => {
+  test("are saved, kept by pages that don't know them, and cleared with null", async () => {
+    const { host } = setup();
+    const id = await host.mutation(api.recipes.create, {
+      ...baseRecipe, servings: 4, sourceUrl: "https://example.bg/musaka#comments",
+    });
+    const read = async () => {
+      const recipe = await host.query(api.recipes.get, { id });
+      return [recipe?.servings, recipe?.sourceUrl];
+    };
+    expect(await read()).toEqual([4, "https://example.bg/musaka"]);
+    await host.mutation(api.recipes.update, { id, ...baseRecipe, storageId: undefined });
+    expect(await read()).toEqual([4, "https://example.bg/musaka"]);
+    await host.mutation(api.recipes.update, { id, ...baseRecipe, storageId: undefined, servings: 6 });
+    expect(await read()).toEqual([6, "https://example.bg/musaka"]);
+    await host.mutation(api.recipes.update, { id, ...baseRecipe, storageId: undefined, servings: null, sourceUrl: null });
+    expect(await read()).toEqual([undefined, undefined]);
+  });
+
+  test("impossible servings and unsafe links are refused", async () => {
+    const { host } = setup();
+    for (const servings of [0, 101, NaN]) {
+      await expect(host.mutation(api.recipes.create, { ...baseRecipe, servings })).rejects.toThrow(/души/);
+    }
+    for (const sourceUrl of ["javascript:alert(1)", "example.bg", "ftp://example.bg/"]) {
+      await expect(host.mutation(api.recipes.create, { ...baseRecipe, sourceUrl })).rejects.toThrow(/източника/);
+    }
+  });
+});
+
+describe("saving one draft twice", () => {
+  test("updates the same recipe instead of making a second", async () => {
+    const { t, host, guest } = setup();
+    const first = await host.mutation(api.recipes.create, { ...baseRecipe, draftId: "draft-1" });
+    const again = await host.mutation(api.recipes.create, { ...baseRecipe, title: "Better pancakes", draftId: "draft-1" });
+    expect(again).toBe(first);
+    expect((await host.query(api.recipes.get, { id: first }))?.title).toBe("Better pancakes");
+    // Someone else's draft with the same id is their own
+    const other = await guest.mutation(api.recipes.create, { ...baseRecipe, draftId: "draft-1" });
+    expect(other).not.toBe(first);
+    expect(await t.run(async (ctx) => (await ctx.db.query("recipes").collect()).length)).toBe(2);
+  });
+
+  test("an import retry too, and the draft id stays private", async () => {
+    const { t, host } = setup();
+    const { title, description, ingredients, steps } = baseRecipe;
+    const draft = { title, description, ingredients, steps, tags: [], isPublic: true, draftId: "import-1", servings: 2, sourceUrl: "https://example.bg/a" };
+    const first = await host.action(api.importRecipe.save, draft);
+    const again = await host.action(api.importRecipe.save, draft);
+    expect(again.recipeId).toBe(first.recipeId);
+    const shown = await t.query(api.recipes.getPublic, { id: first.recipeId });
+    expect(shown).toMatchObject({ servings: 2, sourceUrl: "https://example.bg/a" });
+    expect(shown?.draftId).toBeUndefined();
+  });
+
+  test("a bad source address doesn't stop an import", async () => {
+    const { host } = setup();
+    const { title, description, ingredients, steps } = baseRecipe;
+    const { recipeId } = await host.action(api.importRecipe.save, {
+      title, description, ingredients, steps, tags: [], isPublic: true, sourceUrl: "javascript:alert(1)",
+    });
+    expect((await host.query(api.recipes.get, { id: recipeId }))?.sourceUrl).toBeUndefined();
+  });
+});
+
+describe("limits per person", () => {
+  test("new recipes stop at a day's worth, and start again the next day", async () => {
+    const { t, host, guest } = setup();
+    await t.run((ctx) =>
+      ctx.db.insert("rateLimits", { userId: HOST.subject, action: "newRecipes", lastCalledAt: Date.now(), count: 100 })
+    );
+    await expect(host.mutation(api.recipes.create, baseRecipe)).rejects.toThrow(/Продължи утре/);
+    await guest.mutation(api.recipes.create, baseRecipe);
+    vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
+    await host.mutation(api.recipes.create, baseRecipe);
+  });
+
+  test("upload links stop too", async () => {
+    const { t, host } = setup();
+    await t.run((ctx) =>
+      ctx.db.insert("rateLimits", { userId: HOST.subject, action: "uploads", lastCalledAt: Date.now(), count: 200 })
+    );
+    await expect(host.mutation(api.recipes.generateUploadUrl, {})).rejects.toThrow(/Продължи утре/);
+  });
+
+  test("one person's huge recipes don't push everyone else's out of product search", async () => {
+    const { t, host, guest } = setup();
+    await guest.mutation(api.recipes.create, { ...baseRecipe, title: "Small", ingredients: ["2 домата"] });
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 19; i++) {
+        await ctx.db.insert("recipes", {
+          ...baseRecipe, title: `Huge ${i}`, userId: "user_spam", ingredients: ["2 домата"],
+          steps: Array.from({ length: 100 }, () => "я".repeat(1200)),
+        });
+      }
+    });
+    const found = await host.query(api.recipes.searchByIngredients, { ingredients: ["домати"] });
+    expect(found.map((r) => r.title)).toContain("Small");
+  });
+});
+
+describe("lists", () => {
+  const page = { numItems: 50, cursor: null };
+
+  test("hold what a card shows and leave the recipe itself out", async () => {
+    const { t, host } = setup();
+    await host.mutation(api.recipes.create, { ...baseRecipe, tags: ["Dinner"] });
+    const lists = [
+      (await t.query(api.recipes.list, { paginationOpts: page })).page,
+      (await t.query(api.recipes.list, { search: "pancakes", paginationOpts: page })).page,
+      await t.query(api.recipes.listPublic, { userId: HOST.subject }),
+    ];
+    for (const [card] of lists) {
+      expect(card).toMatchObject({ title: "Pancakes", tags: ["Dinner"], imageUrl: null, isFavorite: false });
+      expect(Object.keys(card)).not.toEqual(expect.arrayContaining(["steps"]));
+      for (const field of ["steps", "ingredients", "ingredientAmounts", "searchText", "draftId"]) {
+        expect(card).not.toHaveProperty(field);
+      }
+    }
+    // Deployed pages count the ingredients in product search
+    const [match] = await host.query(api.recipes.searchByIngredients, { ingredients: ["eggs"] });
+    expect(match).toMatchObject({ matchCount: 1, ingredients: baseRecipe.ingredients, missingIngredients: ["200g flour"] });
+  });
+
+  test("tags are filtered on the server, on every path", async () => {
+    const { host } = setup();
+    const both = await host.mutation(api.recipes.create, { ...baseRecipe, tags: ["Dinner", "Vegan"] });
+    await host.mutation(api.recipes.create, { ...baseRecipe, tags: ["Dinner"] });
+    await host.mutation(api.recipes.toggleFavorite, { id: both });
+    for (const extra of [{}, { search: "pancakes" }, { favoritesOnly: true }, { myRecipesOnly: true }]) {
+      const result = await host.query(api.recipes.list, { ...extra, tags: ["Dinner", "Vegan"], paginationOpts: page });
+      expect(result.page.map((r) => r._id), JSON.stringify(extra)).toEqual([both]);
+    }
+  });
+
+  test("a page the filters emptied says there is more", async () => {
+    const { t, host } = setup();
+    const wanted = await host.mutation(api.recipes.create, { ...baseRecipe, title: "Oldest", tags: ["Keto"] });
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 60; i++) await ctx.db.insert("recipes", { ...baseRecipe, userId: "user_other" });
+    });
+    const first = await t.query(api.recipes.list, { tags: ["Keto"], paginationOpts: { numItems: 24, cursor: null } });
+    expect(first.page).toEqual([]);
+    expect(first.isDone).toBe(false);
+    const second = await t.query(api.recipes.list, {
+      tags: ["Keto"], paginationOpts: { numItems: 24, cursor: first.continueCursor },
+    });
+    expect(second.page.map((r) => r._id)).toEqual([wanted]);
+  });
+
+  test("another person's page cursor never shows their private recipes", async () => {
+    const { host, guest } = setup();
+    for (let i = 0; i < 3; i++) {
+      await host.mutation(api.recipes.create, { ...baseRecipe, title: `Private ${i}`, isPublic: false });
+      await host.mutation(api.recipes.create, { ...baseRecipe, title: `Public ${i}` });
+    }
+    const mine = await host.query(api.recipes.list, { paginationOpts: { numItems: 2, cursor: null } });
+    const theirs = await guest.query(api.recipes.list, { paginationOpts: { numItems: 50, cursor: mine.continueCursor } });
+    expect(theirs.page.length).toBeGreaterThan(0);
+    expect(theirs.page.every((r) => r.title.startsWith("Public"))).toBe(true);
+  });
+
+  test("products typed without commas are searched one by one", async () => {
+    const { host } = setup();
+    await host.mutation(api.recipes.create, { ...baseRecipe, title: "Омлет", ingredients: ["3 яйца", "100 г сирене"] });
+    const search = (split?: boolean) =>
+      host.query(api.recipes.searchByIngredients, { ingredients: ["яйце сирене"], split });
+    expect(await search()).toEqual([]);
+    expect((await search(true)).map((r) => r.matchCount)).toEqual([2]);
   });
 });

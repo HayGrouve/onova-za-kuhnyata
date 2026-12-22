@@ -4,7 +4,7 @@
 // search box), Планирай and Пазарувай. Phones get the same three in a bottom tab bar.
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Link2, LogIn, LogOut, PenLine, Plus, Search, UserRound } from "lucide-react";
+import { ChefHat, Link2, LogIn, LogOut, PenLine, Plus, Search, Settings, UserRound } from "lucide-react";
 import {
   Authenticated,
   Unauthenticated,
@@ -19,6 +19,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
@@ -46,11 +47,11 @@ export function Navbar() {
   return (
     <header className="sticky top-0 z-50 border-b bg-background/85 backdrop-blur-md">
       {/* Three columns so the centered sections can never overlap either side. */}
-      <div className="container mx-auto grid h-16 grid-cols-[1fr_auto_1fr] items-center gap-4 px-4">
+      <div className="container mx-auto grid h-16 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 md:gap-4">
         <Link
           href="/"
           aria-label="Онова за кухнята, начало"
-          className="w-fit whitespace-nowrap font-display text-xl font-extrabold tracking-tight"
+          className="w-fit whitespace-nowrap py-2 font-display text-xl font-extrabold tracking-tight"
         >
           <span className="font-medium text-muted-foreground max-sm:hidden">онова за </span>
           кухнята<span className="text-primary">.</span>
@@ -66,7 +67,7 @@ export function Navbar() {
                   href={href}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "rounded-full px-5 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+                    "rounded-full px-5 py-1.5 text-sm touch:py-3 font-medium text-muted-foreground transition-colors hover:text-foreground",
                     active && "bg-background text-foreground shadow-sm"
                   )}
                 >
@@ -82,8 +83,8 @@ export function Navbar() {
           </nav>
         </Authenticated>
 
-        {/* Every control here is h-9 (36px) so the row lines up. */}
-        <div className="col-start-3 flex items-center justify-end gap-1.5">
+        {/* The buttons are 44px for fingers, see components/ui/button.tsx, so they stand side by side. */}
+        <div className="col-start-3 flex items-center justify-end max-md:-mr-1 md:gap-1.5">
           <Authenticated>
             <Button
               variant="ghost"
@@ -99,7 +100,7 @@ export function Navbar() {
           </Authenticated>
           <ModeToggle />
           <AuthLoading>
-            <Skeleton className="size-9 rounded-full" />
+            <Skeleton className="size-9 rounded-full max-md:m-1" />
           </AuthLoading>
           <Authenticated>
             <AccountMenu />
@@ -125,24 +126,39 @@ export function Navbar() {
   );
 }
 
-/** The account lives in the онова за Акаунт; here only the way there and Изход. */
+/** Your page and settings in Кухнята; the account itself lives in the онова за Акаунт. */
 function AccountMenu() {
   const { user } = useUser();
   const { signOut } = useClerk();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="overflow-hidden rounded-full" aria-label="Твоят акаунт">
+        <Button variant="ghost" size="icon" aria-label="Твоят акаунт">
           {user?.imageUrl ? (
             // Decorative: the button carries the label
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={user.imageUrl} alt="" className="size-9 object-cover" referrerPolicy="no-referrer" />
+            <img src={user.imageUrl} alt="" className="size-9 rounded-full object-cover" referrerPolicy="no-referrer" />
           ) : (
             <UserRound />
           )}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
+        {user && (
+          <DropdownMenuItem asChild>
+            <Link href={`/profile/${user.id}`}>
+              <ChefHat />
+              Моят профил
+            </Link>
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem asChild>
+          <Link href="/profile/edit">
+            <Settings />
+            Настройки
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
           <a href="https://onovaza.com/akaunt">
             <UserRound />
@@ -162,7 +178,7 @@ function AddRecipeMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button className="max-md:size-9 max-md:px-0" aria-label="Добави рецепта">
+        <Button className="max-md:px-0" aria-label="Добави рецепта">
           <Plus />
           <span className="hidden md:inline">Добави рецепта</span>
         </Button>
@@ -171,7 +187,7 @@ function AddRecipeMenu() {
         <DropdownMenuItem asChild>
           <Link href="/create">
             <PenLine />
-            Напиши я сам
+            Напиши я
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>

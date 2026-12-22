@@ -106,8 +106,8 @@ const FRACTIONS: Record<string, number> = {
   "⅛": 1 / 8, "¼": 1 / 4, "⅓": 1 / 3, "½": 1 / 2, "⅔": 2 / 3, "¾": 3 / 4,
 };
 
-// "1 1/2", "1/2", "1½", "½", "1.5", "1,5"
-const NUMBER = String.raw`\d+\s+\d+\/\d+|\d+\/\d+|\d*[⅛¼⅓½⅔¾]|\d+(?:[.,]\d+)?`;
+// "1 1/2", "1/2", "1½", "1 ½", "½", "1.5", "1,5". Alternatives, so wrap it in a group.
+export const NUMBER = String.raw`\d+\s+\d+[/⁄]\d+|\d+[/⁄]\d+|(?:\d+\s*)?[⅛¼⅓½⅔¾]|\d+(?:[.,]\d+)?`;
 const RANGE_SEPARATOR = String.raw`\s*(?:-|–|—|\bto\b|до)\s*`;
 // A number (or range) not glued to a word before it, and not a percentage or temperature
 const NUMBER_RANGE = String.raw`(?<![\p{L}\p{N}.,/])(${NUMBER})(?:(${RANGE_SEPARATOR})(${NUMBER}))?(?![\p{N}%°])`;
@@ -118,13 +118,13 @@ const AMOUNT_RE = new RegExp(
   "giu"
 );
 
-function parseNumber(text: string): number {
-  const t = text.trim().replace(",", ".");
+export function parseNumber(text: string): number {
+  const t = text.trim().replace(",", ".").replace("⁄", "/");
   const mixed = t.match(/^(\d+)\s+(\d+)\/(\d+)$/);
   if (mixed) return Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]);
   const fraction = t.match(/^(\d+)\/(\d+)$/);
   if (fraction) return Number(fraction[1]) / Number(fraction[2]);
-  const unicode = t.match(/^(\d*)([⅛¼⅓½⅔¾])$/);
+  const unicode = t.match(/^(\d*)\s*([⅛¼⅓½⅔¾])$/);
   if (unicode) return Number(unicode[1] || 0) + FRACTIONS[unicode[2]];
   return Number(t);
 }

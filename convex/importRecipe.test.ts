@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { decodeEntities, draftFromJsonLd, resolveImageUrl, servingsFrom } from "./importRecipe";
 import { isReservedAddress, parsePublicUrl } from "./publicUrl";
 
 test("import refuses links to private or reserved hosts", () => {
@@ -50,5 +51,29 @@ test("DNS answers pointing at private networks are refused", () => {
   }
   for (const address of ["8.8.8.8", "151.101.1.69", "2606:4700::6810:84e5", "::ffff:8.8.8.8", "64:ff9b::808:808"]) {
     expect(isReservedAddress(address), address).toBe(false);
+  }
+});
+
+test("a broken character code or image address skips only itself", () => {
+  expect(decodeEntities("2 &frac12; ч.ч. &#1073;рашно &#99999999; &#xD800;&#0;ok")).toBe("2 ½ ч.ч. брашно  ok");
+  const page = "https://example.bg/musaka";
+  expect(resolveImageUrl("/photo.jpg", page)).toBe("https://example.bg/photo.jpg");
+  for (const bad of ["https://", "http://[broken", "data:image/png;base64,AAAA", " ", undefined]) {
+    expect(resolveImageUrl(bad, page), bad).toBeUndefined();
+  }
+  const draft = draftFromJsonLd(
+    { name: "Мусака &#99999999;", recipeIngredient: ["3 яйца"], recipeInstructions: "Печи.", image: "http://[broken" },
+    page,
+    '<meta property="og:image" content="/og.jpg">'
+  );
+  expect(draft).toMatchObject({ title: "Мусака", ingredients: ["3 яйца"], imageUrl: "https://example.bg/og.jpg" });
+});
+
+test("servings are read only when the yield is about people", () => {
+  for (const [yields, people] of [
+    ["4", 4], [6, 6], [["4", "4 servings"], 4], ["4-6 порции", 4], ["за 4 души", 4], ["Serves 8", 8],
+    ["1 човек", 1], ["24 cookies", undefined], ["1 loaf", undefined], ["", undefined], [undefined, undefined], ["500", undefined],
+  ] as const) {
+    expect(servingsFrom(yields), String(yields)).toBe(people);
   }
 });

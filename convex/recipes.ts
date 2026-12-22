@@ -5,9 +5,10 @@ import { Doc, Id } from "./_generated/dataModel";
 import { PREDEFINED_TAGS, RECIPE_LIMITS } from "../lib/constants";
 import { tagLabel } from "../lib/labels";
 import { internal } from "./_generated/api";
-import { pantryTermMatches } from "./ingredientMatch";
+import { cleanSourceUrl } from "../lib/source-url";
+import { pantryTermMatches, splitUnmatchedTerms } from "./ingredientMatch";
 import { canReadRecipe } from "./access";
-import { TAGGING_QUOTA, takeQuota } from "./rateLimit";
+import { NEW_RECIPES_QUOTA, TAGGING_QUOTA, takeQuota, UPLOADS_QUOTA } from "./rateLimit";
 import { FEED_MAX_ROWS_READ, ownRecipes, readableRecipes, takeWithinBudget } from "./feed";
 import { getUserId, requireUserId } from "./lib/auth";
 
@@ -24,6 +25,8 @@ type RecipeInput = {
   cookingTime?: number;
   difficulty?: string;
   calories?: number;
+  servings?: number | null;
+  sourceUrl?: string | null;
 };
 
 /** Trims and validates recipe fields; the client validates too, but can be bypassed. */
@@ -62,6 +65,11 @@ function cleanRecipeInput<T extends RecipeInput>(args: T): T {
   if (!inRange(args.calories, 0, L.calories)) {
     fail(`Калориите трябва да са между 0 и ${L.calories}.`);
   }
+  if (!inRange(args.servings ?? undefined, 1, L.servings)) {
+    fail(`Рецептата може да е за 1 до ${L.servings} души.`);
+  }
+  const sourceUrl = args.sourceUrl ? cleanSourceUrl(args.sourceUrl) : args.sourceUrl;
+  if (args.sourceUrl && !sourceUrl) fail("Линкът към източника не е наред.");
   if (args.difficulty !== undefined && !["Easy", "Medium", "Hard"].includes(args.difficulty)) {
     fail("Трудността трябва да е лесно, средно или трудно.");
   }
@@ -78,10 +86,22 @@ function cleanRecipeInput<T extends RecipeInput>(args: T): T {
     tags: args.tags && Array.from(new Set(args.tags)),
     cookingTime: args.cookingTime === undefined ? undefined : Math.round(args.cookingTime),
     calories: args.calories === undefined ? undefined : Math.round(args.calories),
+    servings: args.servings == null ? args.servings : Math.round(args.servings),
+    sourceUrl,
   };
 }
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Photo formats browsers show. SVG can carry scripts, and a file without a
+ * type could be anything, so both are refused.
+ */
+const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"];
+
+export function isPhotoType(contentType: string | null | undefined) {
+  return PHOTO_TYPES.includes((contentType ?? "").split(";")[0].trim().toLowerCase());
+}
 
 /**
  * Storage ids aren't tied to an uploader, and every recipe query returns its
@@ -99,12 +119,9 @@ async function assertImageAvailable(
   if (!file) {
     throw new ConvexError("Снимката не се качи както трябва. Добави я пак.");
   }
-  // Upload URLs accept any file; only images may become recipe photos
-  // Typed non-images are refused; untyped uploads (contentType null, e.g. a
-  // HEIC photo the browser can't name) are allowed, as before
-  const notImage = file.contentType != null && !file.contentType.startsWith("image/");
-  if (notImage || file.size > MAX_IMAGE_BYTES) {
-    throw new ConvexError("Снимката на рецептата трябва да е изображение под 10 MB.");
+  // Upload URLs accept any file; only photos may be attached to a recipe
+  if (!isPhotoType(file.contentType) || file.size > MAX_IMAGE_BYTES) {
+    throw new ConvexError("Снимката трябва да е JPG, PNG или WEBP, до 10 MB.");
   }
   const users = await ctx.db
     .query("recipes")
@@ -207,74 +224,115 @@ export const isImageOfOtherUser = internalQuery({
 export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
-    await requireUserId(ctx);
+    const userId = await requireUserId(ctx);
+    const quota = await takeQuota(ctx, userId, "uploads", UPLOADS_QUOTA);
+    if (!quota.ok) {
+      throw new ConvexError("Качи много снимки за един ден. Продължи утре или запази рецептата без снимка.");
+    }
     return await ctx.storage.generateUploadUrl();
   },
 });
 
+/** The caller's recipe saved from this form or import draft, if it already was. */
+async function findDraft(ctx: QueryCtx, userId: string, draftId: string | undefined) {
+  if (!draftId) return null;
+  return await ctx.db
+    .query("recipes")
+    .withIndex("by_userId_draftId", (q) => q.eq("userId", userId).eq("draftId", draftId))
+    .first();
+}
+
+/** `findDraft` for the import action, which copies a photo before it saves. */
+export const savedDraft = internalQuery({
+  args: { userId: v.string(), draftId: v.string() },
+  handler: async (ctx, { userId, draftId }) => {
+    const recipe = await findDraft(ctx, userId, draftId);
+    return recipe && { storageId: recipe.storageId };
+  },
+});
+
+const recipeFields = {
+  title: v.string(),
+  description: v.string(),
+  ingredients: v.array(v.string()),
+  steps: v.array(v.string()),
+  format: v.optional(v.string()),
+  tags: v.optional(v.array(v.string())),
+  isPublic: v.optional(v.boolean()),
+  cookingTime: v.optional(v.number()),
+  difficulty: v.optional(v.string()),
+  calories: v.optional(v.number()),
+  // null clears these; leaving them out keeps what's saved, because pages
+  // opened before they existed don't send them
+  servings: v.optional(v.union(v.number(), v.null())),
+  sourceUrl: v.optional(v.union(v.string(), v.null())),
+};
+
 // Create a new recipe
 export const create = mutation({
   args: {
-    title: v.string(),
-    description: v.string(),
-    ingredients: v.array(v.string()),
-    steps: v.array(v.string()),
+    ...recipeFields,
+    /** Empty for a recipe without a photo */
     storageId: v.string(),
-    format: v.optional(v.string()),
-    tags: v.optional(v.array(v.string())),
-    isPublic: v.optional(v.boolean()),
-    cookingTime: v.optional(v.number()),
-    difficulty: v.optional(v.string()),
-    calories: v.optional(v.number()),
+    /** One per form or draft; saving the same one again updates the recipe. */
+    draftId: v.optional(v.string()),
   },
-  handler: async (ctx, rawArgs) => {
+  handler: async (ctx, { draftId, ...rawArgs }) => {
     const userId = await requireUserId(ctx);
+    if (draftId !== undefined && draftId.length > 64) {
+      throw new ConvexError("Рецептата не се запази. Презареди страницата и опитай пак.");
+    }
+    const saved = await findDraft(ctx, userId, draftId);
+    if (saved) {
+      await saveChanges(ctx, saved, rawArgs);
+      return saved._id;
+    }
+
     const args = cleanRecipeInput(rawArgs);
     await assertImageAvailable(ctx, args.storageId);
+    const quota = await takeQuota(ctx, userId, "newRecipes", NEW_RECIPES_QUOTA);
+    if (!quota.ok) {
+      throw new ConvexError(`Днес добави ${NEW_RECIPES_QUOTA.limit} рецепти, а повече на ден не може. Продължи утре.`);
+    }
 
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .unique();
-      
-    const authorName = user?.name || "";
-    const searchText = recipeSearchText(args.title, authorName, args.tags);
-
-    const recipe = {
+    const authorName = await nameOf(ctx, userId);
+    const recipeId = await ctx.db.insert("recipes", {
       ...args,
+      servings: args.servings ?? undefined,
+      sourceUrl: args.sourceUrl ?? undefined,
+      draftId,
       userId,
       isPublic: args.isPublic ?? false,
       tags: args.tags ?? [],
       authorName,
-      searchText,
-    };
-    const recipeId = await ctx.db.insert("recipes", recipe);
+      searchText: recipeSearchText(args.title, authorName, args.tags),
+    });
     await scheduleTagging(ctx, userId, recipeId);
     return recipeId;
   },
 });
 
+async function nameOf(ctx: QueryCtx, userId: string) {
+  const user = await ctx.db
+    .query("users")
+    .withIndex("by_userId", (q) => q.eq("userId", userId))
+    .unique();
+  return user?.name || "";
+}
+
 // Update an existing recipe
 export const update = mutation({
   args: {
+    ...recipeFields,
     id: v.id("recipes"),
-    title: v.string(),
-    description: v.string(),
-    ingredients: v.array(v.string()),
-    steps: v.array(v.string()),
-    storageId: v.optional(v.string()), // Optional because we might not change the image
-    format: v.optional(v.string()),
-    tags: v.optional(v.array(v.string())),
-    isPublic: v.optional(v.boolean()),
-    cookingTime: v.optional(v.number()),
-    difficulty: v.optional(v.string()),
-    calories: v.optional(v.number()),
+    /** Left out when the photo stays; empty to remove it. */
+    storageId: v.optional(v.string()),
     /** The recipe version the form loaded (`updatedAt`, else `_creationTime`). */
     baseVersion: v.optional(v.number()),
   },
-  handler: async (ctx, { baseVersion, ...rawArgs }) => {
+  handler: async (ctx, { id, baseVersion, ...rawArgs }) => {
     const userId = await requireUserId(ctx);
-    const recipe = await ctx.db.get(rawArgs.id);
+    const recipe = await ctx.db.get(id);
     if (!recipe) {
       throw new ConvexError("Няма такава рецепта.");
     }
@@ -287,64 +345,68 @@ export const update = mutation({
         "Рецептата е променена другаде, откакто я отвори. Презареди за последната версия и направи промените пак."
       );
     }
-
-    const args = cleanRecipeInput(rawArgs);
-    const imageChanged = !!args.storageId && args.storageId !== recipe.storageId;
-    if (imageChanged) {
-      await assertImageAvailable(ctx, args.storageId!, args.id);
-    }
-
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .unique();
-      
-    const authorName = user?.name || "";
-    const searchText = recipeSearchText(args.title, authorName, args.tags ?? recipe.tags);
-
-    // Prepare update fields
-    const updates: Partial<Doc<"recipes">> = {
-      title: args.title,
-      description: args.description,
-      ingredients: args.ingredients,
-      steps: args.steps,
-      // Visibility and tags keep their value when omitted; the optional
-      // details below are cleared when omitted, which is how the form removes them.
-      tags: args.tags ?? recipe.tags,
-      isPublic: args.isPublic ?? recipe.isPublic,
-      cookingTime: args.cookingTime,
-      difficulty: args.difficulty,
-      calories: args.calories,
-      authorName,
-      searchText,
-      updatedAt: Math.max(Date.now(), (recipe.updatedAt ?? recipe._creationTime) + 1),
-    };
-
-    // Only update storageId if a new one is provided
-    if (imageChanged) {
-      updates.storageId = args.storageId;
-      updates.format = args.format;
-    }
-
-    const ingredientsChanged =
-      recipe.ingredients.length !== args.ingredients.length ||
-      recipe.ingredients.some((line, i) => line !== args.ingredients[i]);
-    if (ingredientsChanged) {
-      // Old keys and amounts no longer line up with the ingredient lines;
-      // re-tag in the background
-      updates.ingredientKeys = undefined;
-      updates.ingredientAmounts = undefined;
-    }
-
-    await ctx.db.patch(args.id, updates);
-    if (imageChanged) {
-      await deleteImageIfUnused(ctx, recipe.storageId, args.id);
-    }
-    if (ingredientsChanged) {
-      await scheduleTagging(ctx, userId, args.id);
-    }
+    await saveChanges(ctx, recipe, rawArgs);
   },
 });
+
+/** Writes the form's fields over a recipe the caller owns. */
+async function saveChanges(
+  ctx: MutationCtx,
+  recipe: Doc<"recipes">,
+  rawArgs: RecipeInput & { storageId?: string; isPublic?: boolean }
+) {
+  const args = cleanRecipeInput(rawArgs);
+  const imageChanged = args.storageId !== undefined && args.storageId !== recipe.storageId;
+  if (imageChanged) {
+    await assertImageAvailable(ctx, args.storageId!, recipe._id);
+  }
+
+  const authorName = await nameOf(ctx, recipe.userId);
+  const keepOrClear = <T,>(value: T | null | undefined, saved: T | undefined) =>
+    value === undefined ? saved : (value ?? undefined);
+
+  const updates: Partial<Doc<"recipes">> = {
+    title: args.title,
+    description: args.description,
+    ingredients: args.ingredients,
+    steps: args.steps,
+    // Visibility and tags keep their value when omitted; the optional
+    // details below are cleared when omitted, which is how the form removes them.
+    tags: args.tags ?? recipe.tags,
+    isPublic: args.isPublic ?? recipe.isPublic,
+    cookingTime: args.cookingTime,
+    difficulty: args.difficulty,
+    calories: args.calories,
+    servings: keepOrClear(args.servings, recipe.servings),
+    sourceUrl: keepOrClear(args.sourceUrl, recipe.sourceUrl),
+    authorName,
+    searchText: recipeSearchText(args.title, authorName, args.tags ?? recipe.tags),
+    updatedAt: Math.max(Date.now(), (recipe.updatedAt ?? recipe._creationTime) + 1),
+  };
+
+  if (imageChanged) {
+    updates.storageId = args.storageId;
+    updates.format = args.storageId ? args.format : undefined;
+  }
+
+  const ingredientsChanged =
+    recipe.ingredients.length !== args.ingredients.length ||
+    recipe.ingredients.some((line, i) => line !== args.ingredients[i]);
+  if (ingredientsChanged) {
+    // Old keys and amounts no longer line up with the ingredient lines;
+    // re-tag in the background
+    updates.ingredientKeys = undefined;
+    updates.ingredientAmounts = undefined;
+  }
+
+  await ctx.db.patch(recipe._id, updates);
+  if (imageChanged) {
+    await deleteImageIfUnused(ctx, recipe.storageId, recipe._id);
+  }
+  if (ingredientsChanged) {
+    await scheduleTagging(ctx, recipe.userId, recipe._id);
+  }
+}
 
 // Helper to check if a recipe is favorited by the current user
 async function isRecipeFavorite(
@@ -362,12 +424,47 @@ async function isRecipeFavorite(
   return !!favorite;
 }
 
+/**
+ * What lists need of a recipe. The ingredients and steps stay out: a page of
+ * full recipes can be megabytes, and it would be sent again on every change.
+ */
+async function toCard(ctx: QueryCtx, recipe: Doc<"recipes">, userId: string | undefined) {
+  return {
+    _id: recipe._id,
+    _creationTime: recipe._creationTime,
+    userId: recipe.userId,
+    title: recipe.title,
+    description: recipe.description,
+    tags: recipe.tags,
+    isPublic: recipe.isPublic,
+    cookingTime: recipe.cookingTime,
+    difficulty: recipe.difficulty,
+    calories: recipe.calories,
+    servings: recipe.servings,
+    authorName: recipe.authorName,
+    imageUrl: recipe.storageId ? await ctx.storage.getUrl(recipe.storageId) : null,
+    isFavorite: await isRecipeFavorite(ctx, recipe._id, userId),
+  };
+}
+
+/** `toCard` with the author's current name, and none on the caller's own recipes. */
+async function toFeedCard(ctx: QueryCtx, recipe: Doc<"recipes">, userId: string | undefined) {
+  const card = await toCard(ctx, recipe, userId);
+  const authorName = recipe.userId === userId ? undefined : (await nameOf(ctx, recipe.userId)) || undefined;
+  return { ...card, authorName };
+}
+
 // List all recipes for the authenticated user (paginated)
+//
+// Filters run on each page after it's read, so a page may come back short, or
+// empty, while there are more: callers go by `isDone`, never by the page size.
 export const list = query({
   args: {
     search: v.optional(v.string()),
     difficulty: v.optional(v.string()),
     maxTime: v.optional(v.number()),
+    /** Recipes with all of these tags */
+    tags: v.optional(v.array(v.string())),
     favoritesOnly: v.optional(v.boolean()),
     myRecipesOnly: v.optional(v.boolean()),
     paginationOpts: paginationOptsValidator,
@@ -380,241 +477,89 @@ export const list = query({
       return { page: [], isDone: true, continueCursor: "" };
     }
 
-    // If filtering by favorites only, we need to query the favorites table first
-    if (args.favoritesOnly && userId) {
-      // Note: Pagination with this approach is tricky because we need to paginate the favorites table,
-      // then fetch the recipes.
-      // However, if we also have other filters (search, difficulty, etc.), it gets complicated.
-      // For simplicity in this iteration, we'll paginate the favorites query and then fetch recipes.
-      // If other filters are present, we might under-fetch a page, but that's a common tradeoff in NoSQL.
+    const difficulty = args.difficulty === "all" ? undefined : args.difficulty;
+    const { maxTime, tags = [], search } = args;
+    // Every path below ends here, whatever index the rows came from
+    const matches = (recipe: Doc<"recipes"> | null): recipe is Doc<"recipes"> =>
+      canReadRecipe(recipe, userId) &&
+      (!difficulty || recipe.difficulty === difficulty) &&
+      (!maxTime || recipe.cookingTime === undefined || recipe.cookingTime <= maxTime) &&
+      tags.every((tag) => recipe.tags?.includes(tag));
+    const cards = (recipes: Doc<"recipes">[]) =>
+      Promise.all(recipes.map((recipe) => toFeedCard(ctx, recipe, userId)));
 
+    if (args.favoritesOnly && userId) {
       const favorites = await ctx.db
         .query("favorites")
         .withIndex("by_user", (q) => q.eq("userId", userId))
         .order("desc")
         .paginate(args.paginationOpts);
-
-      const recipes = await Promise.all(
-        favorites.page.map(async (fav) => {
-          const recipe = await ctx.db.get(fav.recipeId);
-          return recipe;
-        })
-      );
-
-      // Drop deleted recipes and ones that went private since they were
-      // favorited, then apply other filters in memory (since we can't easily combine index query)
-      let filteredRecipes = recipes.filter((r) => canReadRecipe(r, userId));
-      if (args.myRecipesOnly) {
-        filteredRecipes = filteredRecipes.filter((r) => r.userId === userId);
-      }
-
-      if (args.search) {
-        const searchLower = args.search.toLowerCase();
-        filteredRecipes = filteredRecipes.filter((r) =>
-          r.searchText?.toLowerCase().includes(searchLower) ||
-          r.title.toLowerCase().includes(searchLower)
-        );
-      }
-      if (args.difficulty && args.difficulty !== "all") {
-        filteredRecipes = filteredRecipes.filter(
-          (r) => r.difficulty === args.difficulty
-        );
-      }
-      if (args.maxTime && args.maxTime !== 180) {
-        filteredRecipes = filteredRecipes.filter(
-          (r) => (r.cookingTime || 0) <= args.maxTime!
-        );
-      }
-
-      const pageWithDetails = await Promise.all(
-        filteredRecipes.map(async (recipe) => {
-          let imageUrl = null;
-          if (recipe.storageId) {
-            imageUrl = await ctx.storage.getUrl(recipe.storageId);
-          }
-
-          let authorName = undefined;
-          if (recipe.userId !== userId) {
-            const user = await ctx.db
-              .query("users")
-              .withIndex("by_userId", (q) => q.eq("userId", recipe.userId))
-              .unique();
-            authorName = user?.name;
-          }
-
-          return {
-            ...recipe,
-            imageUrl,
-            authorName,
-            isFavorite: true, // Since we queried from favorites table
-          };
-        })
-      );
-
+      const recipes = await Promise.all(favorites.page.map((favorite) => ctx.db.get(favorite.recipeId)));
+      const needle = search?.toLowerCase();
       return {
         ...favorites,
-        page: pageWithDetails,
+        // Without deleted recipes and ones that went private since
+        page: await cards(
+          recipes
+            .filter(matches)
+            .filter((recipe) => !args.myRecipesOnly || recipe.userId === userId)
+            .filter(
+              (recipe) =>
+                !needle ||
+                recipe.searchText?.toLowerCase().includes(needle) ||
+                recipe.title.toLowerCase().includes(needle)
+            )
+        ),
       };
     }
 
-    // Normal listing logic
-    const myRecipesOnly = args.myRecipesOnly ?? false;
+    const mine = args.myRecipesOnly ? userId : undefined;
 
-    if (args.search) {
-      let searchResults;
-
-      if (myRecipesOnly && userId) {
-        // Filter by userId for my recipes
-        searchResults = await ctx.db
-          .query("recipes")
-          .withSearchIndex("search_recipes", (q) => {
-            let sq = q.search("searchText", args.search!).eq("userId", userId);
-            if (args.difficulty && args.difficulty !== "all") {
-              sq = sq.eq("difficulty", args.difficulty);
-            }
-            return sq;
-          })
-          .paginate(args.paginationOpts);
-      } else {
-        // Filter by isPublic for all recipes
-        searchResults = await ctx.db
-          .query("recipes")
-          .withSearchIndex("search_recipes", (q) => {
-            let sq = q.search("searchText", args.search!).eq("isPublic", true);
-            if (args.difficulty && args.difficulty !== "all") {
-              sq = sq.eq("difficulty", args.difficulty);
-            }
-            return sq;
-          })
-          .paginate(args.paginationOpts);
-      }
+    if (search) {
+      const found = await ctx.db
+        .query("recipes")
+        .withSearchIndex("search_recipes", (q) => {
+          const text = q.search("searchText", search);
+          const scoped = mine ? text.eq("userId", mine) : text.eq("isPublic", true);
+          return difficulty ? scoped.eq("difficulty", difficulty) : scoped;
+        })
+        .paginate(args.paginationOpts);
 
       // A search index can't OR "public" with "mine", so the signed-in user's
       // own private matches are fetched separately and lead the first page.
       let ownPrivate: Doc<"recipes">[] = [];
-      if (userId && !myRecipesOnly && args.paginationOpts.cursor === null) {
+      if (userId && !mine && args.paginationOpts.cursor === null) {
         const own = await ctx.db
           .query("recipes")
           .withSearchIndex("search_recipes", (q) => {
-            let sq = q.search("searchText", args.search!).eq("userId", userId);
-            if (args.difficulty && args.difficulty !== "all") {
-              sq = sq.eq("difficulty", args.difficulty);
-            }
-            return sq;
+            const scoped = q.search("searchText", search).eq("userId", userId);
+            return difficulty ? scoped.eq("difficulty", difficulty) : scoped;
           })
           .take(OWN_PRIVATE_SEARCH_LIMIT);
         ownPrivate = own.filter((recipe) => recipe.isPublic !== true);
       }
-
-      // Apply maxTime filter in memory (Convex search queries don't support inequality filters)
-      // Note: This might result in slightly fewer items than requested on this specific page
-      let page = [...ownPrivate, ...searchResults.page];
-      if (args.maxTime) {
-        page = page.filter(
-          (r) => !r.cookingTime || r.cookingTime <= args.maxTime!
-        );
-      }
-
-      const pageWithDetails = await Promise.all(
-        page.map(async (recipe) => {
-          let imageUrl = null;
-          if (recipe.storageId) {
-            imageUrl = await ctx.storage.getUrl(recipe.storageId);
-          }
-          let authorName = undefined;
-          if (recipe.userId !== userId) {
-            const user = await ctx.db
-              .query("users")
-              .withIndex("by_userId", (q) => q.eq("userId", recipe.userId))
-              .unique();
-            authorName = user?.name;
-          }
-          const isFavorite = await isRecipeFavorite(ctx, recipe._id, userId);
-          return { ...recipe, imageUrl, authorName, isFavorite };
-        })
-      );
-
-      return {
-        ...searchResults,
-        page: pageWithDetails,
-      };
-    } else {
-      const source = myRecipesOnly && userId ? ownRecipes(ctx, userId) : readableRecipes(ctx, userId);
-      const { difficulty, maxTime } = args;
-      const paginatedResult = await source
-        .filterWith(
-          async (recipe) =>
-            (!difficulty || difficulty === "all" || recipe.difficulty === difficulty) &&
-            (!maxTime || recipe.cookingTime === undefined || recipe.cookingTime <= maxTime)
-        )
-        .paginate({ ...args.paginationOpts, maximumRowsRead: FEED_MAX_ROWS_READ });
-
-      const pageWithDetails = await Promise.all(
-        paginatedResult.page.map(async (recipe) => {
-          let imageUrl = null;
-          if (recipe.storageId) {
-            imageUrl = await ctx.storage.getUrl(recipe.storageId);
-          }
-
-          let authorName = undefined;
-          if (recipe.userId !== userId) {
-            const user = await ctx.db
-              .query("users")
-              .withIndex("by_userId", (q) => q.eq("userId", recipe.userId))
-              .unique();
-            authorName = user?.name;
-          }
-
-          const isFavorite = await isRecipeFavorite(ctx, recipe._id, userId);
-
-          return {
-            ...recipe,
-            imageUrl,
-            authorName,
-            isFavorite,
-          };
-        })
-      );
-
-      return {
-        ...paginatedResult,
-        page: pageWithDetails,
-      };
+      return { ...found, page: await cards([...ownPrivate, ...found.page].filter(matches)) };
     }
+
+    const source = mine ? ownRecipes(ctx, mine) : readableRecipes(ctx, userId);
+    const result = await source
+      .filterWith(async (recipe) => matches(recipe))
+      .paginate({ ...args.paginationOpts, maximumRowsRead: FEED_MAX_ROWS_READ });
+    return { ...result, page: await cards(result.page) };
   },
 });
 
-// List all recipes for the authenticated user (simple list for dropdowns etc)
-export const listAll = query({
-  handler: async (ctx) => {
-    const userId = await getUserId(ctx);
-
-    if (!userId) {
-      return [];
-    }
-
-    const recipes = await takeWithinBudget(readableRecipes(ctx, userId));
-
-    return await Promise.all(
-      recipes.map(async (recipe) => {
-        let imageUrl = null;
-        if (recipe.storageId) {
-          imageUrl = await ctx.storage.getUrl(recipe.storageId);
-        }
-        const isFavorite = await isRecipeFavorite(
-          ctx,
-          recipe._id,
-          userId
-        );
-        return {
-          ...recipe,
-          imageUrl,
-          isFavorite,
-        };
-      })
-    );
-  },
-});
+/** Everything the recipe page and cook mode show. */
+async function toDetail(ctx: QueryCtx, recipe: Doc<"recipes">, userId: string | undefined) {
+  return {
+    ...recipe,
+    draftId: undefined, // Only the form that made it needs to know
+    imageUrl: recipe.storageId ? await ctx.storage.getUrl(recipe.storageId) : null,
+    authorName: (await nameOf(ctx, recipe.userId)) || undefined,
+    isFavorite: await isRecipeFavorite(ctx, recipe._id, userId),
+    isOwner: userId === recipe.userId,
+  };
+}
 
 // Get a public recipe by ID
 // Both getters take any string: ids come straight from the URL, and a
@@ -623,34 +568,12 @@ export const getPublic = query({
   args: { id: v.string() },
   handler: async (ctx, args) => {
     const userId = (await getUserId(ctx)) ?? undefined;
-
     const id = ctx.db.normalizeId("recipes", args.id);
     const recipe = id && (await ctx.db.get(id));
     if (!recipe || !recipe.isPublic) {
       return null;
     }
-
-    let imageUrl = null;
-    if (recipe.storageId) {
-      imageUrl = await ctx.storage.getUrl(recipe.storageId);
-    }
-
-    // Fetch author details
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_userId", (q) => q.eq("userId", recipe.userId))
-      .unique();
-
-    const isFavorite = await isRecipeFavorite(ctx, recipe._id, userId);
-    const isOwner = userId === recipe.userId;
-
-    return {
-      ...recipe,
-      imageUrl,
-      authorName: user?.name,
-      isFavorite,
-      isOwner,
-    };
+    return await toDetail(ctx, recipe, userId);
   },
 });
 
@@ -659,104 +582,71 @@ export const get = query({
   args: { id: v.string() },
   handler: async (ctx, args) => {
     const userId = (await getUserId(ctx)) ?? undefined;
-
     const id = ctx.db.normalizeId("recipes", args.id);
     const recipe = id && (await ctx.db.get(id));
     // Private recipes are only visible to their owner
     if (!canReadRecipe(recipe, userId)) {
       return null;
     }
-
-    let imageUrl = null;
-    if (recipe.storageId) {
-      imageUrl = await ctx.storage.getUrl(recipe.storageId);
-    }
-
-    // Fetch author details
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_userId", (q) => q.eq("userId", recipe.userId))
-      .unique();
-
-    const isFavorite = await isRecipeFavorite(ctx, recipe._id, userId);
-    const isOwner = userId === recipe.userId;
-
-    return {
-      ...recipe,
-      imageUrl,
-      authorName: user?.name,
-      isFavorite,
-      isOwner,
-    };
+    return await toDetail(ctx, recipe, userId);
   },
 });
 
 // Search by ingredients
 export const searchByIngredients = query({
-  args: { ingredients: v.array(v.string()) },
+  args: {
+    ingredients: v.array(v.string()),
+    /** The products were typed without commas; see `splitUnmatchedTerms`. */
+    split: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     const userId = await getUserId(ctx);
     if (!userId) {
       return [];
     }
 
-    if (args.ingredients.length === 0) {
+    const typed = args.ingredients.map((term) => term.trim()).filter(Boolean).slice(0, 30);
+    if (typed.length === 0) {
       return [];
     }
 
     const recipes = await takeWithinBudget(readableRecipes(ctx, userId));
+    const terms = args.split
+      ? splitUnmatchedTerms(typed, (term) =>
+          recipes.some((recipe) =>
+            recipe.ingredients.some((line, i) => pantryTermMatches(term, line, recipe.ingredientKeys?.[i]))
+          )
+        )
+      : typed;
 
-    const userIngredients = args.ingredients.map((i) => i.toLowerCase().trim());
-
-    const recipesWithScore = await Promise.all(
-      recipes.map(async (recipe) => {
-        let matchCount = 0;
-        const missingIngredients: string[] = [];
-        const matchingIngredients: string[] = [];
-
-        recipe.ingredients.forEach((ingredientLine, i) => {
-          const keys = recipe.ingredientKeys?.[i] ?? [];
-          const isMatch = userIngredients.some((userIng) =>
-            pantryTermMatches(userIng, ingredientLine, keys)
-          );
-
-          if (isMatch) {
-            matchCount++;
-            matchingIngredients.push(ingredientLine);
-          } else {
-            missingIngredients.push(ingredientLine);
-          }
-        });
-
-        if (matchCount === 0) return null;
-
-        let imageUrl = null;
-        if (recipe.storageId) {
-          imageUrl = await ctx.storage.getUrl(recipe.storageId);
-        }
-
-        const isFavorite = await isRecipeFavorite(
-          ctx,
-          recipe._id,
-          userId
-        );
-
-        return {
-          ...recipe,
-          imageUrl,
-          matchCount,
-          matchPercentage: (matchCount / recipe.ingredients.length) * 100,
-          missingIngredients,
+    const found = recipes.flatMap((recipe) => {
+      const has = recipe.ingredients.map((line, i) =>
+        terms.some((term) => pantryTermMatches(term, line, recipe.ingredientKeys?.[i]))
+      );
+      const matchingIngredients = recipe.ingredients.filter((_, i) => has[i]);
+      if (matchingIngredients.length === 0) return [];
+      return [
+        {
+          recipe,
           matchingIngredients,
-          isFavorite,
-        };
-      })
-    );
+          missingIngredients: recipe.ingredients.filter((_, i) => !has[i]),
+          matchCount: matchingIngredients.length,
+          matchPercentage: (matchingIngredients.length / recipe.ingredients.length) * 100,
+        },
+      ];
+    });
 
-    // Filter out nulls and sort by match percentage
-    return recipesWithScore
-      .filter((r): r is NonNullable<typeof r> => r !== null)
-      .sort((a, b) => b.matchPercentage - a.matchPercentage);
+    return await Promise.all(
+      found
+        .sort((a, b) => b.matchPercentage - a.matchPercentage)
+        .slice(0, 100)
+        .map(async ({ recipe, ...match }) => ({
+          ...(await toCard(ctx, recipe, userId)),
+          // "Имаш 3 от 11" counts them
+          ingredients: recipe.ingredients,
+          ...match,
+        }))
+    );
   },
 });
 
@@ -766,31 +656,16 @@ export const listPublic = query({
   handler: async (ctx, args) => {
     const currentUserId = (await getUserId(ctx)) ?? undefined;
 
-    const recipes = (
-      await ctx.db
-        .query("recipes")
-        .withIndex("by_userId", (q) => q.eq("userId", args.userId))
-        .order("desc")
-        .collect()
-    ).filter((recipe) => recipe.isPublic === true);
+    const recipes = await ctx.db
+      .query("recipes")
+      .withIndex("by_userId", (q) => q.eq("userId", args.userId))
+      .order("desc")
+      .collect();
 
     return await Promise.all(
-      recipes.map(async (recipe) => {
-        let imageUrl = null;
-        if (recipe.storageId) {
-          imageUrl = await ctx.storage.getUrl(recipe.storageId);
-        }
-        const isFavorite = await isRecipeFavorite(
-          ctx,
-          recipe._id,
-          currentUserId
-        );
-        return {
-          ...recipe,
-          imageUrl,
-          isFavorite,
-        };
-      })
+      recipes
+        .filter((recipe) => recipe.isPublic === true)
+        .map((recipe) => toCard(ctx, recipe, currentUserId))
     );
   },
 });

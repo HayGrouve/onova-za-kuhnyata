@@ -25,7 +25,7 @@ export function Footer() {
           {/* The way back to the hub with the other онова за apps */}
           <a
             href="https://onovaza.com/"
-            className="-mx-1 inline-flex min-h-8 items-center rounded-sm px-1 underline decoration-muted-foreground/40 underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="-mx-1 inline-flex min-h-8 items-center touch:min-h-11 rounded-sm px-1 underline decoration-muted-foreground/40 underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             Още онова за… на onovaza.com
           </a>
@@ -36,14 +36,14 @@ export function Footer() {
             <Link
               key={href}
               href={href}
-              className="hover:text-foreground transition-colors"
+              className="inline-flex items-center transition-colors hover:text-foreground touch:min-h-11"
             >
               {label}
             </Link>
           ))}
           {/* Your page and, later, your data; the account itself lives in the Акаунт */}
           <Authenticated>
-            <Link href="/profile/edit" className="hover:text-foreground transition-colors">
+            <Link href="/profile/edit" className="inline-flex items-center transition-colors hover:text-foreground touch:min-h-11">
               Настройки
             </Link>
           </Authenticated>

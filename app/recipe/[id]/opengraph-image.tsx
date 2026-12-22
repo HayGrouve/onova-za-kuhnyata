@@ -2,8 +2,10 @@ import { ImageResponse } from "next/og";
 import { fetchQuery } from "convex/nextjs";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
-import { difficultyLabel } from "@/lib/labels";
+import { difficultyLabel, formatMinutes } from "@/lib/labels";
+import { peopleLabel } from "@/lib/portions";
 import { ogFonts } from "@/lib/og-fonts";
+import { ogPhoto } from "@/lib/og-photo";
 
 // Route segment config
 export const runtime = "edge";
@@ -40,64 +42,50 @@ export default async function Image({
       );
     }
 
-    // Return the dynamic image using HTML/Tailwind
+    const photo = recipe.imageUrl ? await ogPhoto(recipe.imageUrl) : null;
+    // Long names still have to fit; the words are never cut mid-letter
+    const letters = recipe.title.length;
+    const titleSize = photo ? (letters > 60 ? 28 : letters > 24 ? 36 : 48) : letters > 60 ? 34 : letters > 32 ? 42 : 64;
+    const pill = "mr-3 px-3 py-1 rounded-full border border-zinc-700 text-zinc-300 text-sm";
+
     return new ImageResponse(
       (
-        <div tw="flex h-full w-full bg-white flex-row" style={{ fontFamily: "Geist" }}>
-          {/* Left Side: Image */}
-          <div tw="flex w-1/2 h-full bg-zinc-100 relative">
-            {recipe.imageUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={recipe.imageUrl}
-                tw="w-full h-full object-cover"
-                alt={recipe.title}
-                style={{ objectFit: "cover" }}
-              />
-            ) : (
-              <div tw="flex w-full h-full items-center justify-center text-zinc-400 text-5xl font-bold bg-zinc-200">
-                кухнята
-              </div>
-            )}
-            {/* Overlay gradient for text readability if needed, or just a clean cut */}
-            <div tw="absolute inset-0 border-r-4 border-[#d02e1e]"></div>
-          </div>
+        <div tw="flex h-full w-full bg-zinc-900 text-white" style={{ fontFamily: "Geist" }}>
+          {photo ? (
+            <div tw="flex w-1/2 h-full bg-zinc-800 border-r-4 border-[#d02e1e]">
+              {/* next/og takes the bytes too; the DOM type doesn't know */}
+              <img src={photo as unknown as string} tw="w-full h-full" alt="" style={{ objectFit: "cover" }} />
+            </div>
+          ) : (
+            // No photo: the whole card is the name, behind the red edge
+            <div tw="flex w-4 h-full bg-[#d02e1e]" />
+          )}
 
-          {/* Right Side: Content */}
-          <div tw="flex flex-col w-1/2 h-full p-8 justify-between bg-zinc-900 text-white">
+          <div tw="flex flex-col flex-1 h-full p-8 justify-between">
             <div tw="flex flex-col">
-              <div tw="flex items-center mb-4">
-                <span tw="text-[#d02e1e] font-bold text-lg">
-                  онова за кухнята
-                </span>
-                {recipe.difficulty && (
-                  <span tw="ml-3 px-2 py-1 rounded-full border border-zinc-700 text-zinc-300 text-sm">
-                    {difficultyLabel(recipe.difficulty)}
-                  </span>
-                )}
-                {recipe.cookingTime && (
-                  <span tw="ml-3 px-2 py-1 rounded-full border border-zinc-700 text-zinc-300 text-sm">
-                    {recipe.cookingTime}&nbsp;мин
-                  </span>
-                )}
-              </div>
-              <h1 tw="text-5xl font-bold leading-tight mb-4 tracking-tight text-white">
+              <span tw="text-[#f0604f] font-bold text-lg mb-4">онова за кухнята</span>
+              <div tw="flex font-bold tracking-tight" style={{ fontSize: titleSize, lineHeight: 1.1 }}>
                 {recipe.title}
-              </h1>
-              <p tw="text-2xl text-zinc-400 leading-snug" style={{ overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical" }}>
-                {recipe.description}
-              </p>
+              </div>
+              {recipe.description && (
+                <div
+                  tw="text-xl text-zinc-400 leading-snug mt-4"
+                  style={{ display: "block", lineClamp: photo && letters <= 24 ? 3 : 2 }}
+                >
+                  {recipe.description}
+                </div>
+              )}
             </div>
 
-            <div tw="flex items-center justify-between mt-auto">
-              <div tw="flex items-center">
-                <span tw="text-lg text-zinc-300 font-medium">
-                  {recipe.authorName ? `от ${recipe.authorName}` : "Рецепта"}
-                </span>
+            <div tw="flex flex-col">
+              <div tw="flex mb-4">
+                {recipe.cookingTime && <span tw={pill}>{formatMinutes(recipe.cookingTime)}</span>}
+                {recipe.servings && <span tw={pill}>За {peopleLabel(recipe.servings)}</span>}
+                {recipe.difficulty && <span tw={pill}>{difficultyLabel(recipe.difficulty)}</span>}
               </div>
-              <div tw="flex items-center px-4 py-2 bg-[#d02e1e] text-white rounded-full text-lg font-bold">
-                Виж рецептата
-              </div>
+              <span tw="text-lg text-zinc-300 font-medium">
+                {recipe.authorName ? `от ${recipe.authorName}` : "Рецепта"}
+              </span>
             </div>
           </div>
         </div>

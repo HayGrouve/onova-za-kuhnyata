@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { siteUrl } from "@/lib/site-url";
 
 // Recipes, profiles and the about page are public; the rest needs an account.
 export default function robots(): MetadataRoute.Robots {
@@ -18,5 +19,6 @@ export default function robots(): MetadataRoute.Robots {
         "/sign-up",
       ],
     },
+    sitemap: `${siteUrl()}/sitemap.xml`,
   };
 }

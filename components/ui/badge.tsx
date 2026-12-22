@@ -1,5 +1,6 @@
 import * as React from "react"
 import { Slot } from "@radix-ui/react-slot"
+import { XIcon } from "lucide-react"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
@@ -14,7 +15,7 @@ const badgeVariants = cva(
         secondary:
           "border-transparent bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90",
         destructive:
-          "border-transparent bg-destructive text-white [a&]:hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60",
+          "border-transparent bg-destructive text-destructive-foreground [a&]:hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40",
         outline:
           "text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
       },
@@ -43,4 +44,35 @@ function Badge({
   )
 }
 
-export { Badge, badgeVariants }
+/** A badge with × to take it away. Put them in a `flex-wrap gap-2 touch:gap-y-4` row. */
+function RemovableBadge({
+  className,
+  children,
+  removeLabel,
+  onRemove,
+  ...props
+}: Omit<React.ComponentProps<typeof Badge>, "asChild"> & {
+  removeLabel: string
+  onRemove: () => void
+}) {
+  return (
+    // Badges hide what sticks out, which here is the room for a finger
+    <Badge
+      variant="secondary"
+      className={cn("h-7 overflow-visible pr-1 pl-3 text-sm font-normal", className)}
+      {...props}
+    >
+      {children}
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={removeLabel}
+        className="touch:tap-area rounded-full p-1 outline-none hover:bg-foreground/10 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
+        <XIcon className="size-3" />
+      </button>
+    </Badge>
+  )
+}
+
+export { Badge, RemovableBadge, badgeVariants }
