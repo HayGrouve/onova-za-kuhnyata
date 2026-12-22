@@ -46,7 +46,9 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LikeButton } from "@/components/ui/like-button";
 import { useSearchParams } from "next/navigation";
+import { InstallLine } from "@/components/install-line";
 import { RecipeFilters } from "@/components/RecipeFilters";
+import { isoDate, weekdayOf, WEEK_DAYS } from "@/lib/shopping-lines";
 import { toast } from "sonner";
 import {
   Sheet,
@@ -61,7 +63,6 @@ import {
 const ENOUGH_RESULTS = 8;
 const MAX_AUTO_PAGES = 10;
 const QUICK_MINUTES = 30;
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 type Recipe = FunctionReturnType<typeof api.recipes.list>["page"][number];
 
@@ -211,6 +212,9 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
       <Unauthenticated>
         <SignInBanner />
       </Unauthenticated>
+      <Authenticated>
+        <InstallLine />
+      </Authenticated>
 
       <div className="max-w-3xl">
         <h1 className="text-balance font-display text-4xl font-bold tracking-tight md:text-5xl">
@@ -303,20 +307,18 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
       )}
 
       <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
-        <SheetContent side="right" className="w-full overflow-y-auto overscroll-contain sm:max-w-sm">
-          <SheetHeader>
+        <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-sm">
+          <SheetHeader className="border-b">
             <SheetTitle className="font-display text-xl">Филтри</SheetTitle>
           </SheetHeader>
-          <div className="px-4">
-            <RecipeFilters {...filterProps} />
-          </div>
-          <SheetFooter className="flex-row">
+          <RecipeFilters {...filterProps} />
+          <SheetFooter className="mt-0 flex-row border-t pb-[max(env(safe-area-inset-bottom),1rem)]">
             {activeFilterCount > 0 && (
-              <Button variant="outline" className="flex-1" onClick={clear}>
+              <Button variant="outline" className="h-11 flex-1" onClick={clear}>
                 Нулирай
               </Button>
             )}
-            <Button className="flex-1" onClick={() => setFiltersOpen(false)}>
+            <Button className="h-11 flex-1" onClick={() => setFiltersOpen(false)}>
               Готово
             </Button>
           </SheetFooter>
@@ -391,7 +393,7 @@ function Discover({
 function Feature({ recipes }: { recipes: Recipe[] }) {
   const { isAuthenticated } = useConvexAuth();
   const week = useQuery(api.mealPlans.getWeek, isAuthenticated ? {} : "skip");
-  const today = DAYS[(new Date().getDay() + 6) % 7];
+  const today = WEEK_DAYS[weekdayOf(isoDate(new Date()))];
   const tonight = week?.find((m) => m.date === today && m.mealType.toLowerCase() === "dinner");
   const planned = tonight && recipes.find((r) => r._id === tonight.recipeId);
   const recipe = planned || recipes.find((r) => r.imageUrl) || recipes[0];

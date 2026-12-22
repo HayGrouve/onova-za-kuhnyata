@@ -1,12 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Search, X } from "lucide-react";
+import { ChevronDown, Search, X } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -47,6 +47,17 @@ export function RecipeFilters({
 }: RecipeFiltersProps) {
   const [tagSearch, setTagSearch] = useState("");
 
+  // Tells whether there's more to scroll to
+  const [atEnd, setAtEnd] = useState(true);
+  const endRef = useCallback((end: HTMLDivElement | null) => {
+    if (!end) return;
+    const observer = new IntersectionObserver(([entry]) => setAtEnd(entry.isIntersecting), {
+      root: end.parentElement,
+    });
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, []);
+
   const query = tagSearch.toLowerCase();
   const filteredTags = allTags.filter(
     (tag) => tagLabel(tag).toLowerCase().includes(query) || tag.toLowerCase().includes(query)
@@ -61,116 +72,106 @@ export function RecipeFilters({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="space-y-2">
-        <Label htmlFor="filter-difficulty">Трудност</Label>
-        <Select value={difficulty} onValueChange={setDifficulty}>
-          <SelectTrigger id="filter-difficulty" className="w-full">
-            <SelectValue placeholder="Всякаква" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Всякаква</SelectItem>
-            {DIFFICULTIES.map((value) => (
-              <SelectItem key={value} value={value}>
-                {difficultyLabel(value)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <Label id="filter-max-time">Най-много време</Label>
-          <span className="text-sm text-muted-foreground">
-            {maxTime === MAX_TIME_ANY ? "Без граница" : `${maxTime}\u00A0мин`}
-          </span>
+    <div className="relative min-h-0 flex-1">
+      <div className="h-full space-y-5 overflow-y-auto overscroll-contain p-4">
+        <div className="space-y-2">
+          <Label htmlFor="filter-difficulty">Трудност</Label>
+          <Select value={difficulty} onValueChange={setDifficulty}>
+            <SelectTrigger id="filter-difficulty" className="w-full data-[size=default]:h-11">
+              <SelectValue placeholder="Всякаква" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Всякаква</SelectItem>
+              {DIFFICULTIES.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {difficultyLabel(value)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-        <Slider
-          value={[maxTime]}
-          onValueChange={(val) => setMaxTime(val[0])}
-          min={5}
-          max={MAX_TIME_ANY}
-          step={5}
-          aria-labelledby="filter-max-time"
-          className="py-1"
-        />
-      </div>
 
-      <Authenticated>
-        <div className="space-y-3">
+        <div className="space-y-1">
           <div className="flex items-center justify-between">
-            <Label htmlFor="favorites-only" className="cursor-pointer">
+            <Label id="filter-max-time">Най-много време</Label>
+            <span className="text-sm text-muted-foreground">
+              {maxTime === MAX_TIME_ANY ? "Без граница" : `${maxTime}\u00A0мин`}
+            </span>
+          </div>
+          <Slider
+            value={[maxTime]}
+            onValueChange={(val) => setMaxTime(val[0])}
+            min={5}
+            max={MAX_TIME_ANY}
+            step={5}
+            aria-labelledby="filter-max-time"
+            className="py-3.5"
+          />
+        </div>
+
+        <Authenticated>
+          <div>
+            <Label className="min-h-11 cursor-pointer justify-between">
               Само любими
+              <Switch checked={favoritesOnly} onCheckedChange={setFavoritesOnly} />
             </Label>
-            <Switch
-              id="favorites-only"
-              checked={favoritesOnly}
-              onCheckedChange={setFavoritesOnly}
-            />
-          </div>
-          <div className="flex items-center justify-between">
-            <Label htmlFor="my-recipes-only" className="cursor-pointer">
+            <Label className="min-h-11 cursor-pointer justify-between">
               Само моите
+              <Switch checked={myRecipesOnly} onCheckedChange={setMyRecipesOnly} />
             </Label>
-            <Switch
-              id="my-recipes-only"
-              checked={myRecipesOnly}
-              onCheckedChange={setMyRecipesOnly}
-            />
           </div>
-        </div>
-      </Authenticated>
+        </Authenticated>
 
-      {allTags.length > 0 && (
-        <fieldset className="space-y-3">
-          <legend className="text-sm font-medium leading-none">Етикети</legend>
-          {allTags.length > 8 && (
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+        {allTags.length > 0 && (
+          <fieldset>
+            <legend className="text-sm font-medium leading-none">Етикети</legend>
+            <div className="relative mt-3">
+              <Search className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground" />
               <Input
                 placeholder="Търси етикет…"
                 aria-label="Търси етикет"
                 autoComplete="off"
-                className="h-8 pl-8 text-sm"
+                className="h-11 pl-9 pr-11"
                 value={tagSearch}
                 onChange={(e) => setTagSearch(e.target.value)}
               />
               {tagSearch && (
                 <button
+                  type="button"
                   onClick={() => setTagSearch("")}
-                  className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
+                  className="absolute right-0 top-0 grid size-11 place-items-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
                   aria-label="Изчисти търсенето на етикет"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="size-4" />
                 </button>
               )}
             </div>
-          )}
-          <div className="max-h-[240px] overflow-y-auto overscroll-contain space-y-2 pr-2 scrollbar-thin">
             {filteredTags.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-2 text-center">
-                Няма такъв етикет
-              </p>
+              <p className="py-3 text-sm text-muted-foreground">Няма такъв етикет.</p>
             ) : (
-              filteredTags.map((tag) => (
-                <div key={tag} className="flex items-center space-x-2">
-                  <Checkbox
-                    id={`tag-${tag}`}
-                    checked={selectedTags.includes(tag)}
-                    onCheckedChange={() => toggleTag(tag)}
-                  />
-                  <Label
-                    htmlFor={`tag-${tag}`}
-                    className="text-sm font-normal cursor-pointer leading-none"
-                  >
+              <div className="mt-2 grid grid-cols-2 gap-x-3">
+                {filteredTags.map((tag) => (
+                  <Label key={tag} className="min-h-11 cursor-pointer font-normal">
+                    <Checkbox checked={selectedTags.includes(tag)} onCheckedChange={() => toggleTag(tag)} />
                     {tagLabel(tag)}
                   </Label>
-                </div>
-              ))
+                ))}
+              </div>
             )}
-          </div>
-        </fieldset>
+          </fieldset>
+        )}
+        {/* Seen only at the end of the list */}
+        <div ref={endRef} className="h-px" />
+      </div>
+      {!atEnd && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 bottom-0 flex h-16 items-end justify-center bg-gradient-to-t from-background to-transparent pb-1.5"
+        >
+          <span className="grid size-7 place-items-center rounded-full border bg-background shadow-sm">
+            <ChevronDown className="size-4" />
+          </span>
+        </div>
       )}
     </div>
   );

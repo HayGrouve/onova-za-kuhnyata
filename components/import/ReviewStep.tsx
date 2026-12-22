@@ -32,7 +32,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { compressImage } from "@/lib/image-utils";
 import { uploadImage } from "@/lib/upload-image";
 import { sourceHost } from "@/lib/source-url";
-import { offerInstallSoon } from "@/lib/install-offer";
+import { offerInstallLater } from "@/lib/install-offer";
 import { PREDEFINED_TAGS, RECIPE_LIMITS } from "@/lib/constants";
 import { cn, pluralize, scrollBehavior } from "@/lib/utils";
 import { DIFFICULTIES, difficultyLabel, tagLabel, visibilityHint } from "@/lib/labels";
@@ -187,9 +187,9 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
       });
 
       onSaved();
-      offerInstallSoon();
+      offerInstallLater();
       const href = `/recipe/${recipeId}`;
-      toast.success("Запазена в готварската ти книга", {
+      toast.success("Рецептата е запазена", {
         description:
           image.kind !== "none" && !imageSaved
             ? "Снимката не се копира от сайта. Можеш да добавиш снимка, като редактираш рецептата."
@@ -290,7 +290,7 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
         </span>
         <Button type="button" onClick={handleSave} disabled={saving} className="ml-auto min-w-40 sm:ml-0">
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-          {saving ? "Запазвам…" : "Запази в книгата"}
+          {saving ? "Запазвам…" : "Запази рецептата"}
         </Button>
       </div>
     </div>

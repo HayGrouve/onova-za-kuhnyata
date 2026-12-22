@@ -65,7 +65,7 @@ import { ServingsInput } from "@/components/ServingsInput";
 import { newDraftId } from "@/lib/draft-id";
 import { errorText } from "@/lib/error-text";
 import { compressImage } from "@/lib/image-utils";
-import { offerInstallSoon } from "@/lib/install-offer";
+import { offerInstallLater } from "@/lib/install-offer";
 import { sourceHost } from "@/lib/source-url";
 import { uploadImage } from "@/lib/upload-image";
 import { PREDEFINED_TAGS } from "@/lib/constants";
@@ -680,12 +680,12 @@ function CreateRecipeContent() {
         savedId = editId;
       } else {
         savedId = await createRecipe({ ...recipeData, storageId: storageId ?? "", draftId });
-        offerInstallSoon();
+        offerInstallLater();
       }
 
       clearTimeout(slowSave);
       setSaved(true);
-      toast.success(editId ? "Рецептата е запазена" : "Рецептата е създадена");
+      toast.success("Рецептата е запазена");
       // Replace the editor in history, so Back from the recipe doesn't reopen it
       router.replace(`/recipe/${savedId}`);
     } catch (error) {
@@ -873,7 +873,7 @@ function CreateRecipeContent() {
                   ? "Запазвам…"
                   : editId
                     ? "Запази промените"
-                    : "Създай рецептата"}
+                    : "Запази рецептата"}
               </Button>
             </div>
           </form>

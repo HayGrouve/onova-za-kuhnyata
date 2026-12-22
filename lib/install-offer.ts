@@ -1,5 +1,5 @@
 // Installing Кухнята as an app: what this browser can do right now, shared by
-// the footer button and the offer after the first saved recipe (UserSync).
+// the footer button and the line on home after the first saved recipe.
 
 /** Chrome's install prompt event; not in the DOM typings yet. */
 interface BeforeInstallPromptEvent extends Event {
@@ -9,9 +9,8 @@ interface BeforeInstallPromptEvent extends Event {
 /** "ios" shows how to do it by hand; "prompt" opens the browser's own dialog. */
 export type InstallWay = "ios" | "prompt" | null;
 
-const OFFERED = "installOffered";
+const OFFER = "installOffer";
 const listeners = new Set<() => void>();
-const offerListeners = new Set<() => void>();
 let prompt: BeforeInstallPromptEvent | null = null;
 
 function setPrompt(next: BeforeInstallPromptEvent | null) {
@@ -46,34 +45,33 @@ export function install() {
   setPrompt(null);
 }
 
-/** Call after a recipe is saved: now there's something worth coming back to. */
-export function offerInstallSoon() {
-  offerListeners.forEach((listener) => listener());
+/**
+ * Call after a recipe is saved: now there's something worth coming back to.
+ * Home shows the offer next time, once per device, until it's answered.
+ */
+export function offerInstallLater() {
+  write((before) => before ?? "pending");
 }
 
-/**
- * Runs `show` after a save, once per device and only when installing is
- * possible here. Waits a little, so the saved recipe is seen first.
- */
-export function onInstallOffer(show: () => void) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const listener = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (!installWay()) return;
-      try {
-        if (localStorage.getItem(OFFERED)) return;
-        localStorage.setItem(OFFERED, "1");
-      } catch {
-        // Can't remember that it was asked, so don't ask
-        return;
-      }
-      show();
-    }, 2500);
-  };
-  offerListeners.add(listener);
-  return () => {
-    clearTimeout(timer);
-    offerListeners.delete(listener);
-  };
+/** Installed or not now: either way, don't ask again. */
+export function answerInstallOffer() {
+  write(() => "done");
+}
+
+/** Whether to show the offer: a recipe was saved here and installing is possible. */
+export function installOffered(): boolean {
+  try {
+    return localStorage.getItem(OFFER) === "pending" && installWay() !== null;
+  } catch {
+    return false;
+  }
+}
+
+function write(next: (before: string | null) => string) {
+  try {
+    localStorage.setItem(OFFER, next(localStorage.getItem(OFFER)));
+  } catch {
+    // Can't remember it, so it's never offered
+  }
+  listeners.forEach((listener) => listener());
 }
