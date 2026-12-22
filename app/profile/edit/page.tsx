@@ -111,7 +111,7 @@ export default function SettingsPage() {
     return (
       <div className="container mx-auto max-w-md px-4 py-24 text-center">
         <h1 className="font-display text-2xl font-bold">Влез, за да видиш настройките си</h1>
-        <Button asChild className="mt-6">
+        <Button asChild className="mt-6 max-md:h-11">
           <Link href="/sign-in?redirect_url=%2Fprofile%2Fedit">Вход</Link>
         </Button>
       </div>
@@ -123,7 +123,7 @@ export default function SettingsPage() {
   return (
     <div className="container mx-auto p-4 max-w-2xl">
       <div className="mb-6">
-        <Button variant="ghost" className="pl-0" onClick={() => router.back()}>
+        <Button variant="ghost" className="pl-0 max-md:h-11" onClick={() => router.back()}>
           <ArrowLeft className="w-4 h-4 mr-2" /> Назад
         </Button>
       </div>
@@ -164,7 +164,7 @@ export default function SettingsPage() {
               <p className="text-sm text-muted-foreground">
                 Свали всичко като JSON файл, с линкове към снимките на рецептите.
               </p>
-              <Button type="button" variant="outline" onClick={handleExport} disabled={isExporting}>
+              <Button type="button" variant="outline" className="max-md:h-11" onClick={handleExport} disabled={isExporting}>
                 {isExporting ? <Loader2 className="animate-spin" /> : <Download />}
                 Изтегли данните си
               </Button>
@@ -188,11 +188,12 @@ export default function SettingsPage() {
                   name="confirm"
                   autoComplete="off"
                   spellCheck={false}
+                  className="max-md:h-11"
                   value={confirmText}
                   onChange={(e) => setConfirmText(e.target.value)}
                 />
               </div>
-              <Button type="submit" variant="destructive" disabled={!confirmed}>
+              <Button type="submit" variant="destructive" className="max-md:h-11" disabled={!confirmed}>
                 <Trash2 />
                 Изтрий данните
               </Button>
