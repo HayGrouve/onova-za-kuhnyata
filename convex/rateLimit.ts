@@ -24,6 +24,10 @@ export const AI_QUOTA: Quota = { limit: 40, windowMs: 60 * MINUTE };
 /** Outbound page and image fetches made by recipe import. */
 export const IMPORT_FETCH_QUOTA: Quota = { limit: 20, windowMs: 10 * MINUTE };
 
+/** Recipes one person can add, and photos they can upload, in a day. */
+export const NEW_RECIPES_QUOTA: Quota = { limit: 100, windowMs: 24 * 60 * MINUTE };
+export const UPLOADS_QUOTA: Quota = { limit: 200, windowMs: 24 * 60 * MINUTE };
+
 /**
  * Fixed-window counter: allows `limit` calls per `windowMs` per user and
  * action. Mutations are serializable, so concurrent calls can't overspend.

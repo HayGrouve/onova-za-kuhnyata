@@ -31,4 +31,5 @@ export const RECIPE_LIMITS = {
   stepLength: 2000,
   cookingTime: 2880,
   calories: 20000,
+  servings: 100,
 } as const;

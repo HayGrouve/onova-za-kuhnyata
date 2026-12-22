@@ -43,6 +43,13 @@ export default defineSchema({
     cookingTime: v.optional(v.number()),
     difficulty: v.optional(v.string()), // "Easy" | "Medium" | "Hard"
     calories: v.optional(v.number()),
+    /** How many people the amounts are for */
+    servings: v.optional(v.number()),
+    /** The page it was imported from; http(s) only, see lib/source-url.ts */
+    sourceUrl: v.optional(v.string()),
+    // One id per form or import draft, so saving again after a lost
+    // connection finds the recipe instead of making a second one
+    draftId: v.optional(v.string()),
     authorName: v.optional(v.string()),
     searchText: v.optional(v.string()),
     // Set by each edit; the edit form sends the version it loaded so a save
@@ -58,6 +65,7 @@ export default defineSchema({
     .index("by_userId", ["userId"])
     .index("by_isPublic", ["isPublic"])
     .index("by_storageId", ["storageId"])
+    .index("by_userId_draftId", ["userId", "draftId"])
     .searchIndex("search_recipes", {
       searchField: "searchText",
       filterFields: ["userId", "isPublic", "difficulty"],

@@ -153,6 +153,8 @@ export const exportMyData = query({
           cookingTime: recipe.cookingTime ?? null,
           difficulty: recipe.difficulty ?? null,
           calories: recipe.calories ?? null,
+          servings: recipe.servings ?? null,
+          sourceUrl: recipe.sourceUrl ?? null,
           imageUrl: recipe.storageId ? await ctx.storage.getUrl(recipe.storageId) : null,
         }))
       ),
