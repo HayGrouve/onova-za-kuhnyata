@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internalMutation, MutationCtx } from "./_generated/server";
 
 export type Quota = { limit: number; windowMs: number };
@@ -63,4 +63,41 @@ export const consume = internalMutation({
   args: { userId: v.string(), action: v.string(), limit: v.number(), windowMs: v.number() },
   handler: (ctx, { userId, action, limit, windowMs }) =>
     takeQuota(ctx, userId, action, { limit, windowMs }),
+});
+
+/**
+ * Gemini calls all of Кухнята may make in a day, over every account, so many
+ * free accounts can't run up the bill. `AI_DAILY_LIMIT` on the Convex
+ * deployment overrides it.
+ */
+export const AI_DAILY_LIMIT = 500;
+export const AI_DAILY_MESSAGE =
+  "AI достигна дневния си лимит. Утре пак ще работи, а дотогава всичко останало е на линия.";
+/** Not a Clerk id, so erasing a person's data never touches this counter. */
+const EVERYONE = "app:everyone";
+
+function dailyLimit() {
+  const set = Number(process.env.AI_DAILY_LIMIT || NaN);
+  return Number.isInteger(set) && set >= 0 ? set : AI_DAILY_LIMIT;
+}
+
+/** Counts one AI call against today's shared budget (UTC days); false when it's spent. */
+export async function takeDailyAiCall(ctx: MutationCtx): Promise<boolean> {
+  const limit = dailyLimit();
+  if (limit === 0) return false;
+  const today = new Date(Date.now()).toISOString().slice(0, 10);
+  // One counter a day; the daily trim removes old ones
+  const taken = await takeQuota(ctx, EVERYONE, `aiDaily:${today}`, { limit, windowMs: 48 * 60 * MINUTE });
+  if (!taken.ok) console.warn(`Shared AI limit of ${limit} calls reached for ${today}`);
+  return taken.ok;
+}
+
+/** `takeDailyAiCall` for actions. Throws the friendly message when the budget is spent. */
+export const consumeDailyAiCall = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    if (!(await takeDailyAiCall(ctx))) throw new ConvexError(AI_DAILY_MESSAGE);
+    return null;
+  },
 });

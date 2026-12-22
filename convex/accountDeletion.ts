@@ -62,7 +62,11 @@ export const deleteUserData = internalMutation({
       .query("users")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .collect();
-    for (const user of users) await ctx.db.delete(user._id);
+    for (const user of users) {
+      const photo = user.avatarStorageId;
+      if (photo && (await ctx.db.system.get(photo))) await ctx.storage.delete(photo);
+      await ctx.db.delete(user._id);
+    }
     return null;
   },
 });

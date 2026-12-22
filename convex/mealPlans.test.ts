@@ -61,6 +61,10 @@ test("Shop week adds every planned meal's ingredients, beyond one client batch",
   const ids = await user.mutation(api.shoppingList.addPlannedWeek, {});
   expect(ids).toHaveLength(4 * 60 + 1);
 
+  // Tapping again adds nothing (it used to double the list)
+  expect(await user.mutation(api.shoppingList.addPlannedWeek, {})).toEqual([]);
+  expect(await user.query(api.shoppingList.list, {})).toHaveLength(4 * 60 + 1);
+
   // Once private, another user's recipe is no longer shopped for
   await other.mutation(api.recipes.update, {
     id: big,

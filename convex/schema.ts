@@ -25,8 +25,13 @@ export default defineSchema({
     userId: v.optional(v.string()), // The 'subject' field from the identity, matching recipes.userId
     bio: v.optional(v.string()),
     avatarUrl: v.optional(v.string()),
+    // An uploaded photo; wins over avatarUrl
+    avatarStorageId: v.optional(v.id("_storage")),
+    // They took their photo down, so the Акаунт one must not come back by itself
+    avatarRemoved: v.optional(v.boolean()),
   })
     .index("by_userId", ["userId"])
+    .index("by_avatarStorageId", ["avatarStorageId"])
     .searchIndex("search_users", {
       searchField: "name",
     }),
@@ -86,12 +91,21 @@ export default defineSchema({
     isChecked: v.boolean(),
     recipeId: v.optional(v.id("recipes")), // Optional link back to recipe
     category: v.optional(v.string()),
+    // Set on rows "Пазарувай за седмицата" added: the date of the meal they're
+    // for. Only these rows are ever replaced when it runs again.
+    planDate: v.optional(v.string()),
+    // The device's own id for an item added there, so one sent twice (the
+    // answer got lost, the page was reloaded) is still added once
+    clientId: v.optional(v.string()),
+    // When the tick last changed, so an older offline tick can't undo a newer one
+    checkedAt: v.optional(v.number()),
   })
     .index("by_user", ["userId"])
+    .index("by_user_client", ["userId", "clientId"])
     .index("by_recipe", ["recipeId"]),
   mealPlans: defineTable({
     userId: v.string(),
-    date: v.string(), // YYYY-MM-DD
+    date: v.string(), // Day of the repeating week, e.g. "Monday"
     mealType: v.string(), // breakfast, lunch, dinner
     recipeId: v.id("recipes"),
   })

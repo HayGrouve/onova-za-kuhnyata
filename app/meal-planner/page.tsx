@@ -28,6 +28,7 @@ import {
 import Link from "next/link";
 import { toast } from "sonner";
 import { MealSelector } from "@/components/meal-planner/MealSelector";
+import { ShopWeekSheet } from "@/components/meal-planner/ShopWeekSheet";
 import Image from "next/image";
 import { Id, Doc } from "../../convex/_generated/dataModel";
 import { ConvexError } from "convex/values";
@@ -54,26 +55,18 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { cn, pluralize } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
+import { WEEK_DAYS } from "@/lib/shopping-lines";
 
 type PlannedMeal = Doc<"mealPlans"> & {
   recipeTitle?: string;
   recipeImage?: string | null;
 };
 
-const WEEK_DAYS = [
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-  "Sunday",
-];
 const MEAL_TYPES = ["Breakfast", "Lunch", "Dinner"];
 
-function todayName() {
+function todayName(): string {
   // getDay(): 0 = Sunday
   return WEEK_DAYS[(new Date().getDay() + 6) % 7];
 }
@@ -309,8 +302,6 @@ export default function MealPlannerPage() {
   const addMeal = useMutation(api.mealPlans.add);
   const removeMeal = useMutation(api.mealPlans.remove);
   const moveMeal = useMutation(api.mealPlans.move);
-  const addPlannedWeek = useMutation(api.shoppingList.addPlannedWeek);
-  const removeBatchFromShoppingList = useMutation(api.shoppingList.removeBatch);
   const autoGenerate = useMutation(api.mealPlans.autoGenerate);
   const generateMealPlanWithAI = useAction(api.ai.generateMealPlanWithAI);
   const clearAll = useMutation(api.mealPlans.clearAll);
@@ -320,6 +311,7 @@ export default function MealPlannerPage() {
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [showClearConfirmDialog, setShowClearConfirmDialog] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isShopOpen, setIsShopOpen] = useState(false);
 
   const isDesktop = useIsDesktop();
   const [mobileDay, setMobileDay] = useState(todayName);
@@ -469,7 +461,11 @@ export default function MealPlannerPage() {
           toast.info(fallbackResult.message);
         } else if (fallbackResult) {
           toast.info(fallbackResult.message, {
-            description: "Планирането с AI не работи в момента, затова рецептите са избрани на случаен принцип.",
+            description: `${
+              error instanceof ConvexError && typeof error.data === "string"
+                ? error.data
+                : "Планирането с AI не работи в момента."
+            } Затова рецептите са избрани на случаен принцип.`,
           });
         }
       } catch {
@@ -482,77 +478,41 @@ export default function MealPlannerPage() {
     }
   };
 
-  const [handleAddToShoppingList, isShopping] = useSingleFlight(async () => {
-    if (!mealPlans) return;
-
-    let ids: Id<"shoppingList">[];
-    try {
-      ids = await addPlannedWeek({});
-    } catch (error) {
-      console.error("Failed to add the week to the shopping list:", error);
-      toast.error("Не успях да добавя седмицата в списъка за пазаруване", {
-        description:
-          error instanceof ConvexError && typeof error.data === "string"
-            ? error.data
-            : "Провери връзката си и опитай пак.",
-      });
-      return;
-    }
-
-    if (ids.length === 0) {
-      toast.info("Първо планирай ястия, за да пазаруваш за тях.");
-      return;
-    }
-
-    toast.success(
-      `Добавих ${pluralize(ids.length, "съставка", "съставки")} в списъка за пазаруване`,
-      {
-        action: ids?.length
-          ? {
-              label: "Отмени",
-              onClick: once(() => removeBatchFromShoppingList({ ids })),
-            }
-          : undefined,
-      }
-    );
-  });
-
   const handleClearAll = async () => {
-    await clearAll();
-    setShowClearConfirmDialog(false);
+    try {
+      await clearAll();
+    } catch {
+      return failed("изчистя плана")();
+    }
     toast.success("Планът е изчистен");
   };
 
   return (
     <div className="container mx-auto px-4 pb-16 pt-6 md:pt-10">
-      <div className="flex items-center justify-between gap-2 mb-6">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-x-2 gap-y-4">
         <h1 className="font-display text-3xl font-bold tracking-tight md:text-4xl">План за седмицата</h1>
 
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleAutoGenerate}
-            disabled={isGenerating}
-          >
+        <div className="flex items-center gap-2 max-sm:w-full">
+          <Button variant="outline" onClick={handleAutoGenerate} disabled={isGenerating}>
+            {isGenerating ? <Loader2 className="animate-spin" /> : <Sparkles className="text-primary" />}
             {isGenerating ? (
-              <Loader2 className="h-4 w-4 animate-spin sm:mr-2" />
+              "Пълня…"
             ) : (
-              <Sparkles className="h-4 w-4 text-primary sm:mr-2" />
+              <span>
+                Напълни<span className="max-sm:sr-only"> седмицата</span>
+              </span>
             )}
-            {/* Icon-only on phones, but the text stays in the accessible name. */}
-            <span className="sr-only sm:not-sr-only">
-              {isGenerating ? "Пълня…" : "Напълни седмицата"}
-            </span>
           </Button>
-          <Button size="sm" onClick={() => void handleAddToShoppingList()} disabled={isShopping}>
-            <ShoppingCart className="h-4 w-4 sm:mr-2" />
-            <span className="sr-only sm:not-sr-only">Пазарувай за седмицата</span>
+          <Button className="max-sm:flex-1" onClick={() => setIsShopOpen(true)}>
+            <ShoppingCart />
+            <span>
+              Пазарувай<span className="max-sm:sr-only"> за седмицата</span>
+            </span>
           </Button>
           {mealPlans && mealPlans.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Още действия">
+                <Button variant="ghost" size="icon" aria-label="Още действия">
                   <MoreHorizontal className="h-5 w-5" />
                 </Button>
               </DropdownMenuTrigger>
@@ -680,6 +640,8 @@ export default function MealPlannerPage() {
         currentDate={selectedDate}
         currentMealType={selectedMealType}
       />
+
+      <ShopWeekSheet isOpen={isShopOpen} onClose={() => setIsShopOpen(false)} />
 
       <AlertDialog
         open={showClearConfirmDialog}

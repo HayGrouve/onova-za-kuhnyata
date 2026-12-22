@@ -50,6 +50,13 @@ export function MealSelector({
     { initialNumItems: 10 }
   );
 
+  // A page can come back empty while later ones have matches (favourites are
+  // filtered after they're read), so keep going until something turns up
+  const isSearching = results.length === 0 && status !== "Exhausted";
+  useEffect(() => {
+    if (isOpen && results.length === 0 && status === "CanLoadMore") loadMore(20);
+  }, [isOpen, results.length, status, loadMore]);
+
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="flex h-full w-full flex-col sm:max-w-[540px]">
@@ -88,7 +95,7 @@ export function MealSelector({
         </div>
 
         <div className="flex-1 overflow-y-auto overscroll-contain px-6 pb-6">
-          {status === "LoadingFirstPage" ? (
+          {isSearching ? (
             <div className="flex justify-center py-8">
               <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               <span className="sr-only">Зареждам рецептите…</span>

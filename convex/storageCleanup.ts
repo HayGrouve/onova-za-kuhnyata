@@ -1,4 +1,4 @@
-// Deletes uploads no recipe uses. Upload URLs hand out storage before a recipe
+// Deletes uploads no recipe or profile uses. Upload URLs hand out storage before a recipe
 // exists (the create form, photo import), so abandoned forms leave files behind.
 import { v } from "convex/values";
 import { internalMutation } from "./_generated/server";
@@ -50,11 +50,17 @@ export const deleteOrphanUploads = internalMutation({
         reachedRecent = true;
         break;
       }
-      const user = await ctx.db
+      const recipe = await ctx.db
         .query("recipes")
         .withIndex("by_storageId", (q) => q.eq("storageId", file._id))
         .first();
-      if (!user) {
+      const usedBy =
+        recipe ??
+        (await ctx.db
+          .query("users")
+          .withIndex("by_avatarStorageId", (q) => q.eq("avatarStorageId", file._id))
+          .first());
+      if (!usedBy) {
         await ctx.storage.delete(file._id);
         deleted++;
       }

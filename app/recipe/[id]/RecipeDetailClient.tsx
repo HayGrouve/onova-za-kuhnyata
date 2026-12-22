@@ -2,6 +2,7 @@
 
 import { useConvexAuth, useQuery, useMutation, Authenticated, Unauthenticated } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
+import { PlanRecipeButton } from "@/components/meal-planner/PlanRecipeButton";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -259,6 +260,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
               {adding ? <Loader2 className="animate-spin" /> : <ShoppingBasket />}
               В списъка
             </Button>
+            <PlanRecipeButton recipeId={recipe._id} title={recipe.title} className="h-11" />
             <Button
               size="icon-lg"
               variant="ghost"

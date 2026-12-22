@@ -5,19 +5,41 @@ export const GEMINI_MODEL = "gemini-3.8-flash";
 // Give up on a stuck request well before the action's own time limit
 const GEMINI_TIMEOUT_MS = 60_000;
 
-async function callGemini(apiKey: string, parts: GeminiPart[]) {
+export type GeminiOptions = {
+  timeoutMs?: number;
+  /** "low" for simple sorting: several times faster than the model's default */
+  thinking?: "low" | "medium" | "high";
+};
+
+/**
+ * User-written text for a prompt: a JSON literal, so quotes and new lines in a
+ * recipe's title can't end the data and start an instruction. Say next to it
+ * that it is data.
+ */
+export function asData(value: unknown) {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
+async function callGemini(
+  apiKey: string,
+  parts: GeminiPart[],
+  { timeoutMs = GEMINI_TIMEOUT_MS, thinking }: GeminiOptions = {}
+) {
   let response: Response;
   try {
     response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           contents: [{ parts }],
-          generationConfig: { responseMimeType: "application/json" },
+          generationConfig: {
+            responseMimeType: "application/json",
+            ...(thinking && { thinkingConfig: { thinkingLevel: thinking } }),
+          },
         }),
-        signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       }
     );
   } catch (error) {
@@ -37,7 +59,7 @@ async function callGemini(apiKey: string, parts: GeminiPart[]) {
  * Calls Gemini asking for a JSON response and returns the parsed value.
  * Only usable from actions (it performs a network request).
  */
-export async function generateJson<T = unknown>(prompt: string): Promise<T> {
+export async function generateJson<T = unknown>(prompt: string, options?: GeminiOptions): Promise<T> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new ConvexError(
@@ -45,7 +67,7 @@ export async function generateJson<T = unknown>(prompt: string): Promise<T> {
     );
   }
 
-  const text = await callGemini(apiKey, [{ text: prompt }]);
+  const text = await callGemini(apiKey, [{ text: prompt }], options);
   try {
     return JSON.parse(text) as T;
   } catch (error) {
