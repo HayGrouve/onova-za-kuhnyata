@@ -5,6 +5,7 @@ import { Id } from "../../../convex/_generated/dataModel";
 import { difficultyLabel, formatMinutes } from "@/lib/labels";
 import { peopleLabel } from "@/lib/portions";
 import { ogFonts } from "@/lib/og-fonts";
+import { ogPhoto } from "@/lib/og-photo";
 
 // Route segment config
 export const runtime = "edge";
@@ -41,9 +42,10 @@ export default async function Image({
       );
     }
 
-    const photo = recipe.imageUrl;
+    const photo = recipe.imageUrl ? await ogPhoto(recipe.imageUrl) : null;
     // Long names still have to fit; the words are never cut mid-letter
-    const titleSize = recipe.title.length > 60 ? 34 : recipe.title.length > 32 ? 42 : photo ? 48 : 64;
+    const letters = recipe.title.length;
+    const titleSize = photo ? (letters > 60 ? 28 : letters > 24 ? 36 : 48) : letters > 60 ? 34 : letters > 32 ? 42 : 64;
     const pill = "mr-3 px-3 py-1 rounded-full border border-zinc-700 text-zinc-300 text-sm";
 
     return new ImageResponse(
@@ -51,7 +53,8 @@ export default async function Image({
         <div tw="flex h-full w-full bg-zinc-900 text-white" style={{ fontFamily: "Geist" }}>
           {photo ? (
             <div tw="flex w-1/2 h-full bg-zinc-800 border-r-4 border-[#d02e1e]">
-              <img src={photo} tw="w-full h-full" alt="" style={{ objectFit: "cover" }} />
+              {/* next/og takes the bytes too; the DOM type doesn't know */}
+              <img src={photo as unknown as string} tw="w-full h-full" alt="" style={{ objectFit: "cover" }} />
             </div>
           ) : (
             // No photo: the whole card is the name, behind the red edge
@@ -67,7 +70,7 @@ export default async function Image({
               {recipe.description && (
                 <div
                   tw="text-xl text-zinc-400 leading-snug mt-4"
-                  style={{ display: "block", lineClamp: photo ? 3 : 2 }}
+                  style={{ display: "block", lineClamp: photo && letters <= 24 ? 3 : 2 }}
                 >
                   {recipe.description}
                 </div>
