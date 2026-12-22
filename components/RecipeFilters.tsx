@@ -77,7 +77,7 @@ export function RecipeFilters({
         <div className="space-y-2">
           <Label htmlFor="filter-difficulty">Трудност</Label>
           <Select value={difficulty} onValueChange={setDifficulty}>
-            <SelectTrigger id="filter-difficulty" className="w-full data-[size=default]:h-11">
+            <SelectTrigger id="filter-difficulty" className="w-full">
               <SelectValue placeholder="Всякаква" />
             </SelectTrigger>
             <SelectContent>
@@ -105,7 +105,6 @@ export function RecipeFilters({
             max={MAX_TIME_ANY}
             step={5}
             aria-labelledby="filter-max-time"
-            className="py-3.5"
           />
         </div>
 

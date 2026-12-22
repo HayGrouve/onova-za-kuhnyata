@@ -127,7 +127,7 @@ function AlertDialogAction({
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action>) {
   return (
     <AlertDialogPrimitive.Action
-      className={cn(buttonVariants(), "max-md:h-11", className)}
+      className={cn(buttonVariants(), className)}
       {...props}
     />
   )
@@ -139,7 +139,7 @@ function AlertDialogCancel({
 }: React.ComponentProps<typeof AlertDialogPrimitive.Cancel>) {
   return (
     <AlertDialogPrimitive.Cancel
-      className={cn(buttonVariants({ variant: "outline" }), "max-md:h-11", className)}
+      className={cn(buttonVariants({ variant: "outline" }), className)}
       {...props}
     />
   )

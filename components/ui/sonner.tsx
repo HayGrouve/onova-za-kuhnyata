@@ -10,8 +10,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
+      containerAriaLabel="Известия"
       // Sonner brings the system font and square 24px buttons
-      toastOptions={{ classNames: { actionButton: "rounded-full! max-md:h-11! max-md:px-4!" } }}
+      toastOptions={{ classNames: { actionButton: "rounded-full! touch:h-11! touch:px-4!" } }}
       style={
         {
           fontFamily: "inherit",

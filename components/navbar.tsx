@@ -67,7 +67,7 @@ export function Navbar() {
                   href={href}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "rounded-full px-5 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+                    "rounded-full px-5 py-1.5 text-sm touch:py-3 font-medium text-muted-foreground transition-colors hover:text-foreground",
                     active && "bg-background text-foreground shadow-sm"
                   )}
                 >
@@ -83,13 +83,13 @@ export function Navbar() {
           </nav>
         </Authenticated>
 
-        {/* Every control here is 44px on phones, for fingers, and 36px from md up. */}
+        {/* The buttons are 44px for fingers, see components/ui/button.tsx, so they stand side by side. */}
         <div className="col-start-3 flex items-center justify-end max-md:-mr-1 md:gap-1.5">
           <Authenticated>
             <Button
               variant="ghost"
               size="icon"
-              className="size-11 text-muted-foreground md:size-9"
+              className="text-muted-foreground"
               onClick={() => openCommandPalette()}
               aria-label="Търсене и бързи действия"
               title={`Търсене и бързи действия (${modKey}\u00A0K)`}
@@ -106,7 +106,7 @@ export function Navbar() {
             <AccountMenu />
           </Authenticated>
           <Unauthenticated>
-            <Button asChild className="max-md:h-11">
+            <Button asChild>
               {/* Come back to this page afterwards */}
               <Link
                 href={
@@ -133,7 +133,7 @@ function AccountMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="size-11 md:size-9" aria-label="Твоят акаунт">
+        <Button variant="ghost" size="icon" aria-label="Твоят акаунт">
           {user?.imageUrl ? (
             // Decorative: the button carries the label
             // eslint-disable-next-line @next/next/no-img-element
@@ -178,7 +178,7 @@ function AddRecipeMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button className="max-md:size-11 max-md:px-0" aria-label="Добави рецепта">
+        <Button className="max-md:px-0" aria-label="Добави рецепта">
           <Plus />
           <span className="hidden md:inline">Добави рецепта</span>
         </Button>
