@@ -27,6 +27,8 @@ describe("scaling with the parser", () => {
     expect(at("кайма - 250 г + 1 - 2 с.л. суров ориз", 2)).toBe("кайма - 500 г + 2 - 4 с.л. суров ориз");
     expect(at("яйца - 2 бр.", 3)).toBe("яйца - 6 бр.");
     expect(at("магданоз - 1/2 връзка", 3)).toBe("магданоз - 1½ връзки");
+    expect(at("1 ½ ч.ч. брашно", 2)).toBe("3 ч.ч. брашно");
+    expect(at("1⁄2 ч.ч. брашно", 2)).toBe("1 ч.ч. брашно");
   });
 
   test("keeps metric amounts whole and moves between g and kg", () => {

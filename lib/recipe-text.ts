@@ -2,17 +2,19 @@
 // strings: finding timers in steps and matching steps to ingredients. They
 // work heuristically. Scaling ingredient amounts lives in lib/quantities.ts.
 import { foldText, foldWord, ingredientParts, isFiller } from "./bg-words";
+import { NUMBER as AMOUNT, parseNumber } from "./quantities";
 
 // --- Timers -----------------------------------------------------------------
 
 const UNIT =
   "seconds?|secs?|minutes?|mins?|hours?|hrs?|секунди|секунда|сек|минути|минута|мин|часа|час|ч";
-const NUMBER = String.raw`\d+(?:[.,]\d+)?`;
+// Whole, decimal or with a fraction: "1/2", "1 1/2", "1½"
+const NUMBER = `(?:${AMOUNT})`;
 
-// One amount and its unit: "10 мин", "6-8 минути", "2 и половина часа",
+// One amount and its unit: "10 мин", "6-8 минути", "2 и половина часа", "1 и 1/2 час",
 // "половин час", or the bare "час" that opens "час и половина"
 const TIME_PATTERN = new RegExp(
-  String.raw`(?:(?<number>${NUMBER})(?:\s*(?:-|–|to|до)\s*${NUMBER})?(?<andHalf>\s+и\s+половина)?\s*` +
+  String.raw`(?:(?<!\d[/⁄])(?<number>${NUMBER})(?:\s*(?:-|–|to|до)\s*${NUMBER})?(?:\s+и\s+(?<part>половина|\d[/⁄]\d|[⅛¼⅓½⅔¾]))?\s*` +
     String.raw`|(?<!\p{L})(?:(?<half>половин)\s+|(?:(?:един|една)\s+)?(?=(?:час|минута)\s+и\s)))` +
     String.raw`(?<unit>${UNIT})(?!\p{L})`,
   "giu"
@@ -48,6 +50,18 @@ function secondsIn(unit: string): number {
   return 60;
 }
 
+const partOf = (text: string) => (/половина/i.test(text) ? 0.5 : parseNumber(text));
+
+/** A slash is a fraction ("3/4 час") or, for some, a range ("10/12 минути", "3/4 мин"). */
+function amountOf(number: string, unitSeconds: number): number {
+  const slash = /^(\d+)[/⁄](\d+)$/.exec(number);
+  if (!slash) return parseNumber(number);
+  const [low, high] = [Number(slash[1]), Number(slash[2])];
+  if (low >= high) return NaN; // "24/7"
+  const isFraction = [2, 3, 4].includes(high) && (low === 1 || unitSeconds === 3600);
+  return isFraction ? low / high : low;
+}
+
 type Time = { start: number; end: number; seconds: number };
 
 /** Every time in a step; "1 час и 5 минути" is one, two of the same unit are two. */
@@ -56,12 +70,12 @@ function findTimes(step: string): Time[] {
   // The unit of the last time, while a smaller one may still add to it
   let openUnit = 0;
   for (const match of step.matchAll(TIME_PATTERN)) {
-    const { number, half, andHalf, unit } = match.groups!;
+    const { number, half, part, unit } = match.groups!;
     const size = secondsIn(unit);
     const start = match.index;
     let end = start + match[0].length;
     const bare = !number && !half;
-    const amount = number ? Number(number.replace(",", ".")) + (andHalf ? 0.5 : 0) : half ? 0.5 : 1;
+    const amount = number ? amountOf(number, size) + (part ? partOf(part) : 0) : half ? 0.5 : 1;
     let seconds = Math.round(amount * size);
 
     const last = times.at(-1);
@@ -76,7 +90,7 @@ function findTimes(step: string): Time[] {
     }
 
     const tail = AND_HALF.exec(step.slice(end));
-    if (tail && !half && !andHalf) {
+    if (tail && !half && !part) {
       end += tail[0].length;
       seconds += size / 2;
       openUnit = 0;
@@ -86,7 +100,7 @@ function findTimes(step: string): Time[] {
         openUnit = 0;
         continue;
       }
-      openUnit = half || andHalf ? 0 : size;
+      openUnit = half || part ? 0 : size;
     }
     times.push({ start, end, seconds });
   }
@@ -113,7 +127,8 @@ export function segmentStep(step: string, fallbackLabel = "Таймер"): StepS
   const segments: StepSegment[] = [];
   let last = 0;
   for (const { start, end, seconds } of findTimes(step)) {
-    if (seconds <= 0 || seconds > 24 * 3600) continue;
+    // Also skips NaN
+    if (!(seconds > 0 && seconds <= 24 * 3600)) continue;
     if (start > last) segments.push({ type: "text", text: step.slice(last, start) });
     segments.push({
       type: "timer",
