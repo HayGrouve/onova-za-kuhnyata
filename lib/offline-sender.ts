@@ -7,10 +7,11 @@ import type { Change, OfflineState } from "./offline-list";
 export const SEND_AT_ONCE = 100;
 export const RETRY_MS = [2_000, 10_000, 60_000];
 /**
- * How often a change may fail before it's dropped, if the change is to blame:
- * the server refused what is in it, or took another one in the meantime. When
- * every change fails it's the server's doing (a broken deploy, say), and they
- * all wait.
+ * How often a change may fail before it's dropped, if the change is to blame.
+ * It is when the server refuses what is in it, or keeps failing it after saving
+ * another change of the same kind: a tick that got through says nothing about
+ * adding. Anything else may be the server's doing (a broken deploy, say), so
+ * the change waits. Better kept too long than lost.
  */
 export const MAX_TRIES = 4;
 
@@ -47,10 +48,13 @@ export function startSending({ store, userId, send, alone, isRefusal, onRefused,
   /** In a row, of the server as a whole */
   let failures = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Requests with changes that went through */
-  let successes = 0;
-  /** Changes that failed by themselves, when to try each again, and `successes` when it first failed */
-  const failed = new Map<string, { tries: number; again: number; since: number }>();
+  /** How many changes of each kind were saved */
+  const saved = { add: 0, check: 0, remove: 0 };
+  /**
+   * Changes that failed by themselves: when to try each again, how many of its
+   * kind were saved when it first failed, and its tries since one more was.
+   */
+  const failed = new Map<string, { tries: number; again: number; savedBefore: number; counted: number }>();
   /** Was in a batch that failed, so it goes alone */
   const suspects = new Set<string>();
 
@@ -98,18 +102,22 @@ export function startSending({ store, userId, send, alone, isRefusal, onRefused,
         const [change] = batch;
         const before = failed.get(change.id);
         const tries = (before?.tries ?? 0) + 1;
-        const since = before?.since ?? successes;
+        const savedBefore = before?.savedBefore ?? saved[change.kind];
+        const counted = before && saved[change.kind] > savedBefore ? before.counted + 1 : 0;
         console.warn(`A shopping list change failed (try ${tries}):`, error);
-        if (tries >= MAX_TRIES && (isRefusal(error) || successes > since)) {
+        if (counted >= MAX_TRIES || (tries >= MAX_TRIES && isRefusal(error))) {
           forget(batch);
           onDropped(change);
         } else {
-          failed.set(change.id, { tries, again: Date.now() + waitAfter(tries), since });
+          failed.set(change.id, { tries, again: Date.now() + waitAfter(tries), savedBefore, counted });
         }
         continue;
       }
       failures = 0;
-      successes++;
+      const notSaved = new Set(refused.map(({ index }) => index));
+      batch.forEach(({ kind }, index) => {
+        if (!notSaved.has(index)) saved[kind]++;
+      });
       forget(batch);
       for (const { index, reason } of refused) if (batch[index]) onRefused(batch[index], reason);
     }

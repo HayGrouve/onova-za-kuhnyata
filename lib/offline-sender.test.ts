@@ -30,6 +30,8 @@ function phone() {
     invalid: new Set<string>(),
     /** Answers a request without changes, but fails every one with some */
     isBroken: false,
+    /** The same, for one kind of change */
+    brokenKind: null as Change["kind"] | null,
     refuses: new Set<string>(),
     /** Every request that had changes in it */
     requests: [] as string[][],
@@ -41,6 +43,7 @@ function phone() {
     if (ids.length) server.requests.push(ids);
     if (server.delay) await new Promise((done) => setTimeout(done, server.delay));
     if (ids.some((id) => server.invalid.has(id))) throw new Error("ArgumentValidationError");
+    if (changes.some(({ kind }) => kind === server.brokenKind)) throw new Error("Server Error");
     if (server.isDown || (server.isBroken && ids.length > 0) || ids.some((id) => server.bad.has(id))) throw new Error("Server Error");
     server.saved.push(...ids);
     return { refused: ids.flatMap((id, index) => (server.refuses.has(id) ? [{ index, reason: "Пълен" }] : [])) };
@@ -143,9 +146,10 @@ test("a change that always fails is passed by, tried a few times and dropped", a
   expect(server.saved).toHaveLength(7);
   expect(dropped).toEqual([]);
 
-  await settle(RETRY_MS[0] + RETRY_MS[1] + RETRY_MS[2]);
+  await settle(RETRY_MS[0] + RETRY_MS[1] + 2 * RETRY_MS[2]);
   expect(dropped).toEqual(["add-bad"]);
-  expect(server.requests.filter((ids) => ids.length === 1 && ids[0] === "add-bad")).toHaveLength(MAX_TRIES);
+  // Its first failure came before another add was saved, and doesn't count
+  expect(server.requests.filter((ids) => ids.length === 1 && ids[0] === "add-bad")).toHaveLength(1 + MAX_TRIES);
   expect(waiting()).toEqual([]);
 });
 
@@ -173,9 +177,60 @@ test("a lone change that fails waits until another one shows the server works", 
   await settle(60 * 60_000);
   expect(waiting()).toEqual(["add-bad"]);
   tab.store.add("ana", [add("a")]);
-  await settle(RETRY_MS[2]);
+  await settle((MAX_TRIES - 1) * RETRY_MS[2]);
   expect(server.saved).toEqual(["add-a"]);
+  expect(waiting()).toEqual(["add-bad"]);
+  await settle(RETRY_MS[2]);
   expect(dropped).toEqual(["add-bad"]);
+});
+
+test("a tick that gets through doesn't cost the adds that a broken deploy fails", async () => {
+  const { server, store, openTab, dropped, waiting } = phone();
+  server.brokenKind = "add";
+  store.add("ana", [add("a"), add("b"), add("c")]);
+  const tab = openTab();
+  await settle(10);
+  for (const id of ["x", "y"]) {
+    tab.store.add("ana", [check(id)]);
+    await settle(5 * 60_000);
+  }
+  expect(server.saved).toEqual(["check-x", "check-y"]);
+  expect(dropped).toEqual([]);
+  expect(waiting()).toEqual(["add-a", "add-b", "add-c"]);
+
+  server.brokenKind = null;
+  await settle(RETRY_MS[2]);
+  expect(server.saved.slice(2)).toEqual(["add-a", "add-b", "add-c"]);
+});
+
+test("an add the server refused is no proof that it can save one", async () => {
+  const { server, store, openTab, dropped, refused } = phone();
+  server.bad.add("add-bad");
+  server.refuses.add("add-full");
+  store.add("ana", [add("bad"), add("full")]);
+  openTab();
+  await settle(60 * 60_000);
+  expect(refused).toHaveLength(1);
+  expect(dropped).toEqual([]);
+});
+
+test("after a long outage one more failure doesn't drop a change", async () => {
+  const { server, store, openTab, dropped, waiting } = phone();
+  server.isBroken = true;
+  store.add("ana", [add("a"), add("b")]);
+  openTab();
+  await settle(30 * 60_000);
+  // Back, but the second one fails three more times
+  server.isBroken = false;
+  server.bad.add("add-b");
+  await settle(3 * RETRY_MS[2]);
+  expect(server.saved).toEqual(["add-a"]);
+  expect(dropped).toEqual([]);
+  expect(waiting()).toEqual(["add-b"]);
+  server.bad.clear();
+  await settle(RETRY_MS[2]);
+  expect(server.saved).toEqual(["add-a", "add-b"]);
+  expect(dropped).toEqual([]);
 });
 
 test("a change refused for what is in it is dropped even when it's the only one", async () => {
