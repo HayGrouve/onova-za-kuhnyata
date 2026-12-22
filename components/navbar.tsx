@@ -187,7 +187,7 @@ function AddRecipeMenu() {
         <DropdownMenuItem asChild>
           <Link href="/create">
             <PenLine />
-            Напиши я сам
+            Напиши я
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>

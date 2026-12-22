@@ -77,7 +77,7 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
     basics: {
       id: "section-basics",
       title: "Основното",
-      description: "Името и едно-две изречения за ястието.",
+      description: "Заглавието и едно-две изречения за ястието.",
       status: errors.title ? "todo" : "done",
     },
     photo: {
@@ -282,13 +282,13 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
       </FormSection>
 
       <div data-sticky-actions className="sticky bottom-16 z-10 -mx-4 flex items-center gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur md:bottom-0">
-        <Button type="button" variant="ghost" onClick={onStartOver} disabled={saving}>
+        <Button type="button" variant="ghost" onClick={onStartOver} disabled={saving} className="max-md:h-11">
           <RotateCcw className="h-4 w-4" /> Отначало
         </Button>
         <span className="ml-auto hidden text-sm text-muted-foreground sm:inline">
           {doneCount === required.length ? "Готова за запазване" : `${doneCount} от ${required.length} задължителни`}
         </span>
-        <Button type="button" onClick={handleSave} disabled={saving} className="ml-auto min-w-40 sm:ml-0">
+        <Button type="button" onClick={handleSave} disabled={saving} className="ml-auto min-w-40 max-md:h-11 sm:ml-0">
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
           {saving ? "Запазвам…" : "Запази рецептата"}
         </Button>

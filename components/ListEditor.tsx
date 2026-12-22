@@ -126,7 +126,7 @@ export function ListEditor({
             const rowErrorId = `${dndId}-row-${row.id}`;
             return (
               <SortableRow key={row.id} id={row.id} handleLabel={`Премести ${copy.item.toLowerCase()} ${index + 1}`}>
-                <span className="mt-2.5 w-6 shrink-0 text-right text-sm font-medium tabular-nums text-muted-foreground">
+                <span className="mt-2.5 w-6 shrink-0 text-right text-sm max-md:mt-3 font-medium tabular-nums text-muted-foreground">
                   {index + 1}.
                 </span>
                 <div className="min-w-0 flex-1">
@@ -147,7 +147,7 @@ export function ListEditor({
                     onBlur={onBlur}
                     onKeyDown={(e) => onKeyDown(e, index, row)}
                     onPaste={(e) => onPaste(e, index, row)}
-                    className="min-h-10 resize-none"
+                    className="min-h-10 resize-none max-md:min-h-11"
                   />
                   {error && (
                     <p id={rowErrorId} className="mt-1 text-sm text-destructive">
@@ -160,7 +160,7 @@ export function ListEditor({
                   variant="ghost"
                   size="icon"
                   aria-label={`Махни ${copy.item.toLowerCase()} ${index + 1}`}
-                  className="shrink-0 text-muted-foreground hover:text-destructive"
+                  className="shrink-0 text-muted-foreground hover:text-destructive max-md:-mr-3 max-md:size-11"
                   onClick={() => remove(index)}
                 >
                   <Trash2 />
@@ -205,7 +205,7 @@ function SortableRow({
         {...attributes}
         {...listeners}
         aria-label={handleLabel}
-        className="mt-2 shrink-0 cursor-grab touch-none rounded p-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 active:cursor-grabbing"
+        className="mt-2 grid shrink-0 cursor-grab touch-none place-items-center rounded p-1 max-md:relative max-md:z-[1] max-md:mt-0 max-md:-ml-3.5 max-md:-mr-3.5 max-md:size-11 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 active:cursor-grabbing"
       >
         <GripVertical className="size-4" />
       </button>

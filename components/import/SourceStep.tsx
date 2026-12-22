@@ -79,7 +79,7 @@ export function SourceStep(props: Props) {
       <p className="text-center text-sm text-muted-foreground">
         Нямаш откъде?{" "}
         <Link href="/create" className="font-medium text-foreground underline-offset-4 hover:underline">
-          Напиши я сам
+          Напиши я
         </Link>
       </p>
     </div>

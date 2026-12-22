@@ -222,7 +222,7 @@ function TimerChip({
           : `Таймер ${segment.label}, ${TIMER_STATE[state as CookTimer["status"]]}, остават ${formatDuration(remainingSeconds(timer!, now))}`
       }
       className={cn(
-        "mx-0.5 inline-flex items-center gap-1.5 rounded-lg px-2 py-0 align-baseline font-semibold transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "mx-0.5 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 py-0 align-baseline font-semibold transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
         state === "idle" && "bg-primary/10 text-primary hover:bg-primary/20",
         state === "running" && "bg-primary text-primary-foreground",
         state === "paused" && "bg-primary/20 text-primary",

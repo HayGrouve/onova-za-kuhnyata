@@ -425,7 +425,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
                 void handleDelete();
               }}
               disabled={deleting}
-              className="bg-destructive text-white hover:bg-destructive/90"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {deleting && <Loader2 className="animate-spin" />}
               {deleting ? "Изтривам…" : "Изтрий"}

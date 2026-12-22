@@ -745,7 +745,7 @@ function CreateRecipeContent() {
     {
       id: "section-basics",
       title: "Основното",
-      description: "Името стига. Едно-две изречения помагат да я познаеш.",
+      description: "Заглавието стига. Едно-две изречения помагат да я познаеш.",
       status: (values.title?.trim().length ?? 0) >= 2 ? "done" : "todo",
     },
     {
@@ -858,12 +858,13 @@ function CreateRecipeContent() {
               <Button
                 type="button"
                 variant="ghost"
+                className="max-md:h-11"
                 onClick={() => (hasUnsavedChanges ? askToLeave(leave) : leave())}
                 disabled={isSubmitting}
               >
                 Отказ
               </Button>
-              <Button type="submit" disabled={isSubmitting || preparingImage} className="min-w-32">
+              <Button type="submit" disabled={isSubmitting || preparingImage} className="min-w-32 max-md:h-11">
                 {isSubmitting ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                 ) : (
@@ -894,7 +895,7 @@ function CreateRecipeContent() {
             <AlertDialogCancel>Продължи</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => discardRef.current()}
-              className="bg-destructive text-white hover:bg-destructive/90"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               Изхвърли
             </AlertDialogAction>

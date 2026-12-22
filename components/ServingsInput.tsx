@@ -26,8 +26,8 @@ export function ServingsInput({
           inputMode="numeric"
           min={1}
           max={RECIPE_LIMITS.servings}
-          placeholder="4"
-          className="w-20"
+          placeholder="напр. 4"
+          className="w-24"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onBlur={onBlur}
