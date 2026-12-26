@@ -48,6 +48,7 @@ import {
   rectIntersection,
   type CollisionDetection,
   DragEndEvent,
+  type DragMoveEvent,
   KeyboardSensor,
   type Modifier,
   MouseSensor,
@@ -324,17 +325,20 @@ const MODIFIERS = [keepInWindow];
 // Near the edge of a phone the usual 10 runs through the page before you can aim
 const AUTO_SCROLL = { acceleration: 3 };
 
+/** Less than this is a hand that isn't quite still, in px */
+const DRAG_DISTANCE = 6;
+
 // Letting go over the title is still a click for the browser, which would open
-// the recipe. No click counts until the next press; ones from the keyboard do.
+// the recipe. After a real move no click counts until the next press; a slow,
+// still press opens it as usual, and so does the keyboard.
 const stopClick = (event: MouseEvent) => {
   if (event.detail > 0) event.preventDefault();
 };
-function ignoreClickAfterDrag() {
+const allowClicks = () => window.removeEventListener("click", stopClick, true);
+function ignoreClickAfterMove({ delta }: DragMoveEvent) {
+  if (Math.hypot(delta.x, delta.y) < DRAG_DISTANCE) return;
   window.addEventListener("click", stopClick, true);
-  window.addEventListener("pointerdown", () => window.removeEventListener("click", stopClick, true), {
-    capture: true,
-    once: true,
-  });
+  window.addEventListener("pointerdown", allowClicks, { capture: true, once: true });
 }
 
 const DRAG_ACCESSIBILITY = dragAccessibility(
@@ -370,7 +374,7 @@ export default function MealPlannerPage() {
 
   const sensors = useSensors(
     // Small drag threshold so taps on the recipe link still navigate
-    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: DRAG_DISTANCE } }),
     // Hold to lift, so a swipe that starts on a meal scrolls the page
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
     useSensor(KeyboardSensor)
@@ -424,6 +428,8 @@ export default function MealPlannerPage() {
       return failed("преместя ястието", error);
     }
     toast.success(`Преместено: ${slotLabel(to)}`, {
+      // One per meal, so an older "Отмени" can't take back more than the last move
+      id: `moved:${meal._id}`,
       action: {
         label: "Отмени",
         onClick: once(() =>
@@ -590,7 +596,7 @@ export default function MealPlannerPage() {
           collisionDetection={collisionDetection}
           modifiers={MODIFIERS}
           autoScroll={AUTO_SCROLL}
-          onDragStart={ignoreClickAfterDrag}
+          onDragMove={ignoreClickAfterMove}
           onDragEnd={handleDragEnd}
           accessibility={DRAG_ACCESSIBILITY}
         >
