@@ -94,6 +94,17 @@ export function nextPlanned<Meal extends { recipeId: string; date: string }>(
   return week.filter((meal) => meal.recipeId === recipeId).sort((a, b) => daysAhead(a) - daysAhead(b))[0];
 }
 
+/** Today's dinner from the week's plan. The plan has no title for a recipe that can't be read any more. */
+export function plannedDinner<Meal extends { date: string; mealType: string; recipeTitle?: string }>(
+  week: Meal[],
+  today: string
+): (Meal & { recipeTitle: string }) | undefined {
+  return week.find(
+    (meal): meal is Meal & { recipeTitle: string } =>
+      meal.date === today && meal.mealType.toLowerCase() === "dinner" && meal.recipeTitle !== undefined
+  );
+}
+
 // --- The address --------------------------------------------------------------------
 
 /** The recipe page with an amount chosen; the recipe's own needs no saying. */

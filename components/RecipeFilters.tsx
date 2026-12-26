@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
@@ -91,22 +91,7 @@ export function RecipeFilters({
           </Select>
         </div>
 
-        <div className="space-y-1">
-          <div className="flex items-center justify-between">
-            <Label id="filter-max-time">Най-много време</Label>
-            <span className="text-sm text-muted-foreground">
-              {maxTime === MAX_TIME_ANY ? "Без граница" : `${maxTime}\u00A0мин`}
-            </span>
-          </div>
-          <Slider
-            value={[maxTime]}
-            onValueChange={(val) => setMaxTime(val[0])}
-            min={5}
-            max={MAX_TIME_ANY}
-            step={5}
-            aria-labelledby="filter-max-time"
-          />
-        </div>
+        <MaxTime value={maxTime} onChange={setMaxTime} />
 
         <Authenticated>
           <div>
@@ -172,6 +157,58 @@ export function RecipeFilters({
           </span>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Moves freely; the recipes are looked for once, when it comes to rest. */
+function MaxTime({ value, onChange }: { value: number; onChange: (val: number) => void }) {
+  const [time, setTime] = useState(value);
+  const [movedBy, setMovedBy] = useState<"pointer" | "keys" | null>(null);
+
+  // Changed from outside, e.g. by "Нулирай"
+  const [seenValue, setSeenValue] = useState(value);
+  if (value !== seenValue) {
+    setSeenValue(value);
+    setTime(value);
+  }
+
+  const settle = useEffectEvent(() => {
+    if (time !== value) onChange(time);
+  });
+  useEffect(() => {
+    // Until it's let go
+    if (movedBy === "pointer") return;
+    // The arrow keys come one step at a time
+    const timer = setTimeout(settle, movedBy === "keys" ? 300 : 0);
+    return () => clearTimeout(timer);
+  }, [time, movedBy]);
+  // Closed before the pause was over
+  useEffect(() => () => settle(), []);
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between">
+        <Label id="filter-max-time">Най-много време</Label>
+        <span className="text-sm text-muted-foreground">
+          {time === MAX_TIME_ANY ? "Без граница" : `${time}\u00A0мин`}
+        </span>
+      </div>
+      <Slider
+        value={[time]}
+        onValueChange={([next]) => setTime(next)}
+        onPointerDown={() => setMovedBy("pointer")}
+        onLostPointerCapture={() => setMovedBy(null)}
+        onKeyDown={() => setMovedBy("keys")}
+        // On the way to another button, which may be "Нулирай"
+        onBlur={() => {
+          if (time !== value) onChange(time);
+        }}
+        min={5}
+        max={MAX_TIME_ANY}
+        step={5}
+        aria-labelledby="filter-max-time"
+      />
     </div>
   );
 }

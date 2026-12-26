@@ -25,6 +25,7 @@ import {
 import { cn } from "@/lib/utils";
 import { api } from "../convex/_generated/api";
 import { openCommandPalette, useModKey } from "./command-palette/shared";
+import { SignInLink } from "./SignInLink";
 
 export const SECTIONS = [
   { href: "/", label: "Готви" },
@@ -107,17 +108,10 @@ export function Navbar() {
           </Authenticated>
           <Unauthenticated>
             <Button asChild>
-              {/* Come back to this page afterwards */}
-              <Link
-                href={
-                  pathname && pathname !== "/"
-                    ? `/sign-in?redirect_url=${encodeURIComponent(pathname)}`
-                    : "/sign-in"
-                }
-              >
+              <SignInLink>
                 <LogIn />
                 Вход
-              </Link>
+              </SignInLink>
             </Button>
           </Unauthenticated>
         </div>
