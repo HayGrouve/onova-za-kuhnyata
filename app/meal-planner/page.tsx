@@ -49,7 +49,9 @@ import {
   type CollisionDetection,
   DragEndEvent,
   KeyboardSensor,
-  PointerSensor,
+  type Modifier,
+  MouseSensor,
+  TouchSensor,
   useDraggable,
   useDroppable,
   useSensor,
@@ -62,6 +64,7 @@ import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { errorText } from "@/lib/error-text";
 import { cn } from "@/lib/utils";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
+import { dropSlot, slotLabel, type PlanSlot } from "@/lib/plan-drop";
 import { plannedLabel, plannedRecipeHref } from "@/lib/portions";
 import { WEEK_DAYS } from "@/lib/shopping-lines";
 
@@ -99,7 +102,7 @@ function DraggableMeal({
 }: {
   meal: PlannedMeal;
   onRemove: (meal: PlannedMeal) => void;
-  onMove: (meal: PlannedMeal, day: string) => void;
+  onMove: (meal: PlannedMeal, to: PlanSlot) => void;
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, isDragging } =
     useDraggable({
@@ -128,10 +131,11 @@ function DraggableMeal({
       )}
     >
       {/* Pointer drags start anywhere on the card; keyboard drags only from the
-          thumbnail button (the activator), so Enter on the link still navigates. */}
+          thumbnail button (the activator), so Enter on the link still navigates.
+          Holding a finger here lifts the meal, so no link preview and no selection. */}
       <div
         {...listeners}
-        className="flex min-w-0 flex-1 items-center gap-2 touch-none cursor-grab active:cursor-grabbing"
+        className="flex min-w-0 flex-1 items-center gap-2 touch-manipulation select-none [-webkit-touch-callout:none] cursor-grab active:cursor-grabbing"
       >
         <button
           type="button"
@@ -181,7 +185,7 @@ function DraggableMeal({
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent>
               {WEEK_DAYS.filter((d) => d !== meal.date).map((d) => (
-                <DropdownMenuItem key={d} onSelect={() => onMove(meal, d)}>
+                <DropdownMenuItem key={d} onSelect={() => onMove(meal, { date: d, mealType: meal.mealType })}>
                   {dayLabel(d)}
                 </DropdownMenuItem>
               ))}
@@ -212,7 +216,7 @@ function MealSlot({
   meals: PlannedMeal[];
   onAdd: () => void;
   onRemove: (meal: PlannedMeal) => void;
-  onMove: (meal: PlannedMeal, day: string) => void;
+  onMove: (meal: PlannedMeal, to: PlanSlot) => void;
   showLabel?: boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `${day}:${mealType}` });
@@ -276,10 +280,12 @@ function DayTab({
         isOver && "ring-2 ring-primary"
       )}
       aria-pressed={isSelected}
-      aria-label={[dayLabel(day), isToday && "днес", hasMeals && "има ястия"].filter(Boolean).join(", ")}
     >
-      <span className={cn(isToday && !isSelected && "text-primary")}>
+      <span aria-hidden="true" className={cn(isToday && !isSelected && "text-primary")}>
         {dayLabel(day).slice(0, 3)}
+      </span>
+      <span className="sr-only">
+        {[dayLabel(day), isToday && "днес", hasMeals && "има ястия"].filter(Boolean).join(", ")}
       </span>
       <span
         className={cn(
@@ -302,14 +308,41 @@ const collisionDetection: CollisionDetection = (args) => {
   return hits.length > 0 ? hits : rectIntersection(args);
 };
 
+// A card past the edge would make the page longer, and holding it there would
+// scroll into the emptiness forever
+const keepInWindow: Modifier = ({ transform, draggingNodeRect: card, windowRect }) => {
+  if (!card || !windowRect) return transform;
+  const within = (move: number, toStart: number, toEnd: number) => Math.max(toStart, Math.min(move, toEnd));
+  return {
+    ...transform,
+    x: within(transform.x, windowRect.left - card.left, windowRect.right - card.right),
+    y: within(transform.y, windowRect.top - card.top, windowRect.bottom - card.bottom),
+  };
+};
+const MODIFIERS = [keepInWindow];
+
+// Near the edge of a phone the usual 10 runs through the page before you can aim
+const AUTO_SCROLL = { acceleration: 3 };
+
+// Letting go over the title is still a click for the browser, which would open
+// the recipe. No click counts until the next press; ones from the keyboard do.
+const stopClick = (event: MouseEvent) => {
+  if (event.detail > 0) event.preventDefault();
+};
+function ignoreClickAfterDrag() {
+  window.addEventListener("click", stopClick, true);
+  window.addEventListener("pointerdown", () => window.removeEventListener("click", stopClick, true), {
+    capture: true,
+    once: true,
+  });
+}
+
 const DRAG_ACCESSIBILITY = dragAccessibility(
   ({ data }) => (data.current?.meal as PlannedMeal | undefined)?.recipeTitle ?? "недостъпна рецепта",
   // "Friday:dinner" for a place in the plan, "tab:Friday" for a day on phones
   ({ id }) => {
     const [first, second] = String(id).split(":");
-    return first === "tab"
-      ? dayLabel(second).toLowerCase()
-      : `${dayLabel(first).toLowerCase()}, ${mealTypeLabel(second).toLowerCase()}`;
+    return first === "tab" ? dayLabel(second).toLowerCase() : slotLabel({ date: first, mealType: second });
   }
 );
 
@@ -337,7 +370,9 @@ export default function MealPlannerPage() {
 
   const sensors = useSensors(
     // Small drag threshold so taps on the recipe link still navigate
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    // Hold to lift, so a swipe that starts on a meal scrolls the page
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
     useSensor(KeyboardSensor)
   );
 
@@ -382,13 +417,22 @@ export default function MealPlannerPage() {
     });
   };
 
-  const handleMove = async (meal: PlannedMeal, day: string) => {
+  const handleMove = async (meal: PlannedMeal, to: PlanSlot) => {
     try {
-      await moveMeal({ id: meal._id, date: day, mealType: meal.mealType });
-      toast.success(`Преместено в ${dayLabel(day).toLowerCase()}`);
+      await moveMeal({ id: meal._id, ...to });
     } catch (error) {
-      failed("преместя ястието", error);
+      return failed("преместя ястието", error);
     }
+    toast.success(`Преместено: ${slotLabel(to)}`, {
+      action: {
+        label: "Отмени",
+        onClick: once(() =>
+          moveMeal({ id: meal._id, date: meal.date, mealType: meal.mealType }).catch((error) =>
+            failed("върна ястието", error)
+          )
+        ),
+      },
+    });
   };
 
   const [handleAddMeal] = useSingleFlight(async (recipeId: string) => {
@@ -406,38 +450,10 @@ export default function MealPlannerPage() {
     }
   });
 
-  const handleDragEnd = async (event: DragEndEvent) => {
-    const { active, over } = event;
-
-    if (!over || active.id === over.id) return;
-    const overId = over.id as string;
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
     const meal = active.data.current?.meal as PlannedMeal | undefined;
-
-    let date: string;
-    let mealType: string;
-    if (overId.startsWith("tab:")) {
-      date = overId.slice(4);
-      mealType = meal?.mealType ?? "dinner";
-    } else {
-      [date, mealType] = overId.split(":");
-    }
-
-    if (meal && meal.date === date && meal.mealType === mealType.toLowerCase()) {
-      return;
-    }
-
-    try {
-      await moveMeal({
-        id: active.id as Id<"mealPlans">,
-        date,
-        mealType: mealType.toLowerCase(),
-      });
-    } catch (error) {
-      return failed("преместя ястието", error);
-    }
-    if (overId.startsWith("tab:")) {
-      toast.success(`Преместено в ${dayLabel(date).toLowerCase()}`);
-    }
+    const to = meal && over && dropSlot(String(over.id), meal);
+    if (to) void handleMove(meal, to);
   };
 
   const [showAutoGenerateConfirm, setShowAutoGenerateConfirm] = useState(false);
@@ -572,6 +588,9 @@ export default function MealPlannerPage() {
         <DndContext
           sensors={sensors}
           collisionDetection={collisionDetection}
+          modifiers={MODIFIERS}
+          autoScroll={AUTO_SCROLL}
+          onDragStart={ignoreClickAfterDrag}
           onDragEnd={handleDragEnd}
           accessibility={DRAG_ACCESSIBILITY}
         >
@@ -663,7 +682,7 @@ export default function MealPlannerPage() {
                 ))}
               </div>
               <p className="text-xs text-muted-foreground">
-                Съвет: за да преместиш ястие, го влачи върху друг ден или ползвай менюто му ⋯.
+                Съвет: за да преместиш ястие, задръж го и го влачи върху друг ден или ползвай менюто му ⋯.
               </p>
             </div>
           )}
