@@ -155,3 +155,99 @@ test("rejects AI spans that cut through brackets, and drops articles from units"
   const amounts = sanitizeAmounts(line, [{ text: "1/2 a cup", value: 0.5, unit: "a cup", one: "cup", other: "cups" }]);
   expect(renderLine(line, amounts!, { scale: 3, system: "original" })).toBe("1½ cups of oil");
 });
+
+describe("a whole and a fraction joined by a word are one number", () => {
+  test.each([
+    ["1 и 1/2 ч.ч. брашно", 2, "3 ч.ч. брашно"],
+    ["1 и ½ ч.ч. брашно", 2, "3 ч.ч. брашно"],
+    ["1 и половина ч.ч. брашно", 2, "3 ч.ч. брашно"],
+    ["брашно - 2 и половина чаши", 2, "брашно - 5 чаши"],
+    ["2 и половина", 2, "5"],
+    ["1 И 1/2 Ч.Ч. БРАШНО", 2, "3 Ч.Ч. БРАШНО"],
+    ["1 до 1 и 1/2 ч.л. сол", 2, "2 до 3 ч.л. сол"],
+    ["1 and 1/2 cups flour", 2, "3 cups flour"],
+    ["2 and a half cups flour", 2, "5 cups flour"],
+    // Two amounts stay two
+    ["2 яйца и 1 белтък", 2, "4 яйца и 2 белтък"],
+    ["1 с.л. и 1 ч.л. олио", 2, "2 с.л. и 2 ч.л. олио"],
+    ["1 с.л. и 1/2 ч.л. сол", 2, "2 с.л. и 1 ч.л. сол"],
+    ["1 и 2 с.л. олио", 2, "2 и 4 с.л. олио"],
+    ["2 и половинка", 2, "4 и половинка"],
+  ])("%s × %s", (line, scale, expected) => {
+    expect(at(line, scale)).toBe(expected);
+  });
+
+  test.each(["1 и 1/2 ч.ч.", "1 и ½ ч.ч.", "1 и половина ч.ч."])("the AI's 1.5 for %s is right", (text) => {
+    const line = `${text} брашно`;
+    const amounts = sanitizeAmounts(line, [{ text, value: 1.5, unit: "ч.ч.", metric: { value: 180, unit: "g" } }]);
+    expect(renderLine(line, amounts!, { scale: 2, system: "original" })).toBe("3 ч.ч. брашно");
+    expect(renderLine(line, amounts!, { scale: 2, system: "metric" })).toBe("360 г брашно");
+    expect(sanitizeAmounts(line, [{ text, value: 1, unit: "ч.ч." }])).toBeNull();
+    // Half of the number
+    const part = text.slice(4);
+    expect(sanitizeAmounts(line, [{ text: "1", value: 1 }, { text: part, value: 0.5, unit: "ч.ч." }])).toBeNull();
+  });
+});
+
+describe("percentages and temperatures aren't amounts", () => {
+  test.each([
+    ["1 л прясно мляко 3,6%", "2 л прясно мляко 3,6%"],
+    ["1 л прясно мляко 3.6 %", "2 л прясно мляко 3.6 %"],
+    ["1 л прясно мляко (3,6%)", "2 л прясно мляко (3,6%)"],
+    ["200 мл сметана 15-20%", "400 мл сметана 15-20%"],
+    ["200 мл сметана 15 - 20 %", "400 мл сметана 15 - 20 %"],
+    ["мляко 3%", "мляко 3%"],
+    ["мляко 2-3%", "мляко 2-3%"],
+    ["мляко 3,2 до 3,6%", "мляко 3,2 до 3,6%"],
+    ["70 % шоколад - 100 г", "70 % шоколад - 200 г"],
+    ["100 мл вода 35-40°C", "200 мл вода 35-40°C"],
+  ])("%s", (line, expected) => {
+    expect(at(line, 2)).toBe(expected);
+  });
+
+  test("also when the AI marks one", () => {
+    const line = "1 л прясно мляко 3,6%";
+    const litre = { text: "1 л", value: 1, unit: "л" };
+    const plain = sanitizeAmounts(line, [litre]);
+    expect(plain).toHaveLength(1);
+    expect(sanitizeAmounts(line, [litre, { text: "3,6%", value: 3.6 }])).toEqual(plain);
+    expect(sanitizeAmounts(line, [litre, { text: "3,6", value: 3.6 }])).toEqual(plain);
+  });
+});
+
+describe("thousands written with a space", () => {
+  test.each([
+    ["1 000 г брашно", 1.5, "1,5 кг брашно"],
+    ["1\u00a0000 г брашно", 1.5, "1,5 кг брашно"],
+    ["1 000 г брашно", 0.5, "500 г брашно"],
+    ["1 500 мл вода", 2, "3 л вода"],
+    ["картофи - 1 200 гр.", 2, "картофи - 2,4 кг."],
+    ["1 200 - 1 500 г картофи", 2, "2,4 - 3 кг картофи"],
+    ["10 000 г картофи", 2, "20 кг картофи"],
+    ["1 500 g canned tomatoes", 2, "3 kg canned tomatoes"],
+    // Not thousands
+    ["1 1/2 ч.ч. брашно", 2, "3 ч.ч. брашно"],
+    ["1 0000 г", 2, "2 0000 г"],
+    ["200 г брашно", 2, "400 г брашно"],
+    // Two cans of 200 g, not 2,2 kg of them
+    ["2 200 г консерви риба тон", 2, "4 200 г консерви риба тон"],
+    ["2 400 g cans tomatoes", 2, "4 400 g cans tomatoes"],
+    ["2 500 г големи пакета брашно", 2, "4 500 г големи пакета брашно"],
+  ])("%s × %s", (line, scale, expected) => {
+    expect(at(line, scale)).toBe(expected);
+  });
+
+  test("the AI may read either", () => {
+    const line = "2 200 г консерви риба тон";
+    expect(sanitizeAmounts("1 000 г брашно", [{ text: "1 000 г", value: 1000, unit: "г" }])).toHaveLength(1);
+    expect(sanitizeAmounts(line, [{ text: "2 200 г консерви", value: 2, unit: "консерви" }])).toHaveLength(1);
+  });
+});
+
+test("long junk is read in no time", () => {
+  const started = Date.now();
+  for (const junk of ["1", " ", "1 ", "1 000 ", "1 и ", "1-", "1,", "1 1/", "3,6 - ", "1 000 г а ", "("]) {
+    parseAmounts(`1${junk.repeat(6000 / junk.length)}%`);
+  }
+  expect(Date.now() - started).toBeLessThan(1500);
+});
