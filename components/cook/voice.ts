@@ -68,6 +68,18 @@ export function recognitionLang(languages: readonly string[], fallback: string) 
   return languages.some((l) => l.toLowerCase().startsWith("bg")) ? "bg-BG" : fallback || "bg-BG";
 }
 
+/**
+ * How many sessions in a row have failed, after one more error. Hearing only
+ * silence means that listening works; "aborted" says nothing either way.
+ */
+export function countFailures(failures: number, error: string) {
+  if (error === "no-speech") return 0;
+  return error === "aborted" ? failures : failures + 1;
+}
+
+/** Then it won't get better by trying again. */
+const MAX_FAILURES = 4;
+
 const noopSubscribe = () => () => undefined;
 
 export function useVoiceSupported() {
@@ -102,12 +114,15 @@ export function useVoiceCommands(
     if (!enabled || !Ctor) return;
     let active = true;
     let restartTimer: number | undefined;
+    let failures = 0;
+    let hadError = false;
     const recognition = new Ctor();
     recognition.continuous = true;
     recognition.interimResults = false;
     recognition.lang = recognitionLang(navigator.languages ?? [], navigator.language);
 
     recognition.onresult = (event) => {
+      failures = 0;
       if (window.speechSynthesis?.speaking) return;
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
@@ -126,18 +141,29 @@ export function useVoiceCommands(
       } else if (event.error === "audio-capture") {
         active = false;
         fatalRef.current("Няма микрофон");
+      } else {
+        // Anything else may pass: onend restarts, but not for ever
+        hadError = true;
+        failures = countFailures(failures, event.error);
+        if (failures < MAX_FAILURES) return;
+        active = false;
+        fatalRef.current(
+          event.error === "network" ? "Гласовото управление спря: няма връзка" : "Гласовото управление не тръгна"
+        );
       }
-      // "no-speech" / "network" / "aborted": onend restarts
     };
     recognition.onend = () => {
       if (!active) return;
+      if (!hadError) failures = 0;
       restartTimer = window.setTimeout(() => {
+        hadError = false;
         try {
           recognition.start();
         } catch {
           // already started
         }
-      }, 300);
+        // A short drop in the connection gets a few seconds to pass
+      }, 300 + failures * 1000);
     };
 
     try {
@@ -171,4 +197,8 @@ export function speak(...parts: string[]) {
     utterance.rate = 0.95;
     window.speechSynthesis.speak(utterance);
   }
+}
+
+export function stopSpeaking() {
+  window.speechSynthesis?.cancel();
 }

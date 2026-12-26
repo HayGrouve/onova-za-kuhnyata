@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCommand, recognitionLang } from "../components/cook/voice";
+import { countFailures, parseCommand, recognitionLang } from "../components/cook/voice";
 
 describe("cook mode voice commands", () => {
   it("understands Bulgarian", () => {
@@ -29,5 +29,20 @@ describe("cook mode voice commands", () => {
     expect(recognitionLang(["en-US", "bg"], "en-US")).toBe("bg-BG");
     expect(recognitionLang(["en-GB"], "en-GB")).toBe("en-GB");
     expect(recognitionLang([], "")).toBe("bg-BG");
+  });
+});
+
+describe("voice control that keeps failing", () => {
+  const after = (...errors: string[]) => errors.reduce(countFailures, 0);
+
+  it("counts errors that don't pass by themselves", () => {
+    expect(after("network", "network", "language-not-supported")).toBe(3);
+  });
+
+  it("doesn't count silence and interruptions", () => {
+    expect(after("no-speech", "aborted", "no-speech")).toBe(0);
+    expect(after("network", "aborted", "network")).toBe(2);
+    // Silence was listened to, so the connection is fine again
+    expect(after("network", "no-speech", "network")).toBe(1);
   });
 });
