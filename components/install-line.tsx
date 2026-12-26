@@ -13,8 +13,9 @@ export function InstallLine() {
   if (!offered && !showSteps) return null;
 
   const accept = () => {
-    if (installWay() === "ios") setShowSteps(true);
-    else install();
+    // Without a connection the steps may not open, and then the offer stays
+    if (installWay() === "ios") return setShowSteps(true);
+    install();
     answerInstallOffer();
   };
 
@@ -31,7 +32,13 @@ export function InstallLine() {
           </Button>
         </div>
       )}
-      <InstallDialog open={showSteps} onOpenChange={setShowSteps} isIOS onInstall={install} />
+      <InstallDialog
+        open={showSteps}
+        onOpenChange={setShowSteps}
+        isIOS
+        onInstall={install}
+        onLoaded={answerInstallOffer}
+      />
     </>
   );
 }

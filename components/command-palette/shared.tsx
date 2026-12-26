@@ -11,6 +11,9 @@ export function openCommandPalette(search?: string) {
   window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { search } }));
 }
 
+/** The search `openCommandPalette` was called with. */
+export const searchOf = (e: Event) => (e as CustomEvent<{ search?: string }>).detail?.search ?? "";
+
 export const DAYS = [
   "Monday",
   "Tuesday",

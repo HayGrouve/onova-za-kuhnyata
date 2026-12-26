@@ -1,7 +1,7 @@
 "use client";
 
 // The ⌘K command palette: search recipes, plan them, add to the shopping list
-// or jump anywhere. Mounted in the root layout for signed-in users.
+// or jump anywhere. GlobalCommandPalette loads it the first time it's opened.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConvexError } from "convex/values";
 import { useRouter } from "next/navigation";
@@ -56,10 +56,12 @@ import {
   MEAL_TYPES,
   OPEN_EVENT,
   matches,
+  searchOf,
   todayName,
   useModKey,
 } from "./shared";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
+import { isPaletteKey } from "@/lib/palette-keys";
 import { nextPlanned, plannedCookHref, plannedLabel, plannedRecipeHref } from "@/lib/portions";
 
 type RecipeRef = { _id: Id<"recipes">; title: string };
@@ -103,11 +105,10 @@ const stripAddActionPhrase = (text: string) => {
   return item;
 };
 
-export function CommandPalette() {
+export function CommandPalette({ initialSearch }: { initialSearch: string }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [hasOpened, setHasOpened] = useState(false);
-  const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(true);
+  const [search, setSearch] = useState(initialSearch);
   const [pages, setPages] = useState<Page[]>([]);
   const page = pages.at(-1);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -123,18 +124,17 @@ export function CommandPalette() {
     setPages([]);
     setSearch(initial);
     setOpen(true);
-    setHasOpened(true);
   }, []);
 
   // ⌘K / Ctrl+K toggles; a window event opens it from buttons (touch devices).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== "k" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (!isPaletteKey(e)) return;
       e.preventDefault();
       if (openRef.current) setOpen(false);
       else show();
     };
-    const onOpen = (e: Event) => show((e as CustomEvent<{ search?: string }>).detail?.search ?? "");
+    const onOpen = (e: Event) => show(searchOf(e));
     document.addEventListener("keydown", onKey);
     window.addEventListener(OPEN_EVENT, onOpen);
     return () => {
@@ -143,10 +143,9 @@ export function CommandPalette() {
     };
   }, [show]);
 
-  // Subscribe lazily: nothing is fetched until the palette is used once.
-  const overview = useQuery(api.commandPalette.suggestions, hasOpened ? {} : "skip");
+  const overview = useQuery(api.commandPalette.suggestions);
   // Has how many people each meal is for, which cook mode opens with
-  const week = useQuery(api.mealPlans.getWeek, hasOpened ? {} : "skip");
+  const week = useQuery(api.mealPlans.getWeek);
 
   const addMeal = useOnlineMutation(api.mealPlans.add);
   const removeMeal = useOnlineMutation(api.mealPlans.remove);
@@ -234,6 +233,12 @@ export function CommandPalette() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
         showCloseButton={false}
+        // Radix would select what is already typed, and the next letter would replace it
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          inputRef.current?.focus();
+          inputRef.current?.setSelectionRange(search.length, search.length);
+        }}
         className="top-[8vh] translate-y-0 gap-0 overflow-hidden p-0 sm:top-[14vh] sm:max-w-xl"
       >
         <DialogTitle className="sr-only">Бързи действия</DialogTitle>
