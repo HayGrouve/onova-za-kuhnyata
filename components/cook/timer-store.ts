@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 import {
   addMinuteTo,
   finishDue,
+  isRinging,
   parseTimers,
   pauseTimer,
   resumeTimer,
@@ -14,7 +15,7 @@ import {
   type CookTimer,
   type NewTimer,
 } from "@/lib/cook-timers";
-import { ring, unlockAlarm } from "./alarm";
+import { announce, silenceAlarm, soundAlarm, unlockAlarm, unlockOnTouch } from "./alarm";
 
 const KEY = "cookTimers";
 
@@ -45,8 +46,13 @@ function getSnapshot(): Snapshot {
 
 function publish(timers: CookTimer[], now = Date.now()) {
   snapshot = { timers, now };
-  // Tick only while something is counting down and somebody is looking
-  const ticking = listeners.size > 0 && timers.some((t) => t.status === "running");
+  const watched = listeners.size > 0;
+  const ringing = watched && isRinging(timers, now);
+  if (ringing) soundAlarm();
+  else silenceAlarm();
+  unlockOnTouch(watched && timers.length > 0);
+  // Tick only while something is counting down or ringing and somebody is looking
+  const ticking = ringing || (watched && timers.some((t) => t.status === "running"));
   if (ticking && interval === undefined) interval = window.setInterval(tick, 500);
   if (!ticking && interval !== undefined) {
     window.clearInterval(interval);
@@ -69,13 +75,13 @@ function tick() {
   const now = Date.now();
   const { timers, due } = finishDue(snapshot.timers, now);
   if (due.length === 0) {
-    if (timers.some((t) => t.status === "running")) publish(timers, now);
+    if (interval !== undefined) publish(timers, now);
     return;
   }
-  // Another tab may have rung for these already
-  const rung = new Set(readStored().filter((t) => t.status === "done").map((t) => t.id));
+  // Another tab may have announced these already
+  const announced = new Set(readStored().filter((t) => t.status === "done").map((t) => t.id));
   save(timers);
-  due.filter((t) => !rung.has(t.id)).forEach(ring);
+  due.filter((t) => !announced.has(t.id)).forEach(announce);
 }
 
 function onStorage(event: StorageEvent) {
@@ -97,6 +103,8 @@ function subscribe(listener: () => void) {
     document.removeEventListener("visibilitychange", tick);
     window.clearInterval(interval);
     interval = undefined;
+    silenceAlarm();
+    unlockOnTouch(false);
   };
 }
 
