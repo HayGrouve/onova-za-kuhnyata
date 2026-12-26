@@ -3,7 +3,6 @@
 // Cook mode: one step at a time, per-step scaled ingredients, tap-to-start
 // named timers, scaling, voice control and a resilient wake lock.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
@@ -59,6 +58,7 @@ import {
 import { difficultyLabel, formatMinutes } from "@/lib/labels";
 import { cn, pluralize } from "@/lib/utils";
 import { LoadingOrOffline } from "@/components/offline/NoConnection";
+import { RecipePhoto } from "@/components/RecipeCard";
 import { formatIngredients } from "@/lib/quantities";
 import { readScale, recipeHref, scaleLabel, validScale, writeScale } from "@/lib/portions";
 import { remainingSeconds, type CookTimer } from "@/lib/cook-timers";
@@ -698,12 +698,12 @@ function CookSession({ recipe }: { recipe: Recipe }) {
               <div className="flex flex-col items-center py-4 text-center motion-safe:animate-in fade-in zoom-in duration-500">
                 {recipe.imageUrl ? (
                   <div className="relative mb-8 aspect-video w-full max-w-md overflow-hidden rounded-xl shadow-2xl ring-4 ring-primary/20">
-                    <Image
+                    <RecipePhoto
                       src={recipe.imageUrl}
+                      title={recipe.title}
                       alt={recipe.title}
-                      fill
                       sizes="(max-width: 640px) 100vw, 448px"
-                      className="object-cover"
+                      className="size-full"
                     />
                     <div className="absolute inset-0 flex items-end justify-center bg-gradient-to-t from-black/60 to-transparent pb-5">
                       <span className="flex items-center gap-2 text-lg font-bold text-white">
