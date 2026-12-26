@@ -54,7 +54,7 @@ import { SignInLink } from "@/components/SignInLink";
 import { RecipeFilters } from "@/components/RecipeFilters";
 import { plannedCookHref, plannedDinner, plannedRecipeHref } from "@/lib/portions";
 import { isoDate, weekdayOf, WEEK_DAYS } from "@/lib/shopping-lines";
-import { bannerDismissed, dismissBanner, keepBannerDismissed, subscribeBanner } from "@/lib/sign-in-banner";
+import { bannerDismissed, dismissBanner, HIDE_IF_DISMISSED, subscribeBanner } from "@/lib/sign-in-banner";
 import { toast } from "sonner";
 import {
   Sheet,
@@ -128,11 +128,11 @@ function useHomeFilters() {
 type HomeProps = {
   /** The newest public recipes, for the first look */
   initial: Recipe[];
-  /** The visitor is signed out and hasn't closed the banner */
-  signInBanner: boolean;
+  /** The server saw no sign of a session */
+  signedOut: boolean;
 };
 
-function HomeContent({ initial, signInBanner }: HomeProps) {
+function HomeContent({ initial, signedOut }: HomeProps) {
   const { filters, search, setSearch, change, clear } = useHomeFilters();
   const { query, tags, difficulty, maxTime, favorites, mine } = filters;
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -231,7 +231,7 @@ function HomeContent({ initial, signInBanner }: HomeProps) {
 
   return (
     <div className="container mx-auto px-4 pb-16 pt-6 md:pt-10">
-      <SignInBanner show={signInBanner} />
+      {signedOut && <SignInBanner />}
       <Authenticated>
         <InstallLine />
       </Authenticated>
@@ -752,15 +752,20 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
   );
 }
 
-function SignInBanner({ show }: { show: boolean }) {
+const noStore = () => () => {};
+
+function SignInBanner() {
   const { isAuthenticated } = useConvexAuth();
   const dismissed = useSyncExternalStore(subscribeBanner, bannerDismissed, () => false);
-  useEffect(keepBannerDismissed, []);
+  // A script only runs in HTML from the server, so it's nowhere else
+  const inServerHtml = useSyncExternalStore(noStore, () => false, () => true);
 
-  if (!show || isAuthenticated || dismissed) return null;
+  if (isAuthenticated || dismissed) return null;
 
   return (
-    <div className="mb-6 flex items-center gap-3 rounded-2xl bg-primary/10 px-4 py-2.5 text-sm">
+    // The script may have set `hidden` before React gets here
+    <div suppressHydrationWarning className="mb-6 flex items-center gap-3 rounded-2xl bg-primary/10 px-4 py-2.5 text-sm">
+      {inServerHtml && <script dangerouslySetInnerHTML={{ __html: HIDE_IF_DISMISSED }} />}
       <p className="flex-1">
         <span className="font-medium">Разглеждаш свободно.</span>{" "}
         <span className="text-muted-foreground">

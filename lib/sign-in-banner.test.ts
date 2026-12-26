@@ -1,62 +1,51 @@
+// @vitest-environment node
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-const cookies = (...pairs: string[]) =>
-  pairs.map((pair) => ({ name: pair.slice(0, pair.indexOf("=")), value: pair.slice(pair.indexOf("=") + 1) }));
-
-/** A browser with these things saved; `written` is the last cookie a script set. */
-async function browser(saved: Record<string, string> = {}, localStorageWorks = true) {
-  const page = { cookie: "" };
-  vi.stubGlobal("document", page);
+/** A browser with these things saved, or one that refuses to save. */
+async function browser(saved: Record<string, string> | null) {
+  const refuse = () => {
+    throw new Error("SecurityError");
+  };
   vi.stubGlobal("localStorage", {
-    getItem: (key: string) => {
-      if (!localStorageWorks) throw new Error("SecurityError");
-      return saved[key] ?? null;
-    },
+    getItem: (key: string) => (saved ? (saved[key] ?? null) : refuse()),
     setItem: (key: string, value: string) => {
-      if (!localStorageWorks) throw new Error("SecurityError");
-      saved[key] = value;
+      if (!saved) refuse();
+      else saved[key] = value;
     },
   });
-  return { banner: await import("./sign-in-banner"), written: () => cookies(page.cookie.split(";")[0]) };
+  const element = { hidden: false };
+  vi.stubGlobal("document", { currentScript: { parentElement: element } });
+  const banner = await import("./sign-in-banner");
+  /** What the script in the HTML does when the page loads */
+  const hiddenOnLoad = () => {
+    element.hidden = false;
+    new Function(banner.HIDE_IF_DISMISSED)();
+    return element.hidden;
+  };
+  return { ...banner, hiddenOnLoad };
 }
 
 beforeEach(() => vi.resetModules());
 afterEach(() => vi.unstubAllGlobals());
 
-test("the server shows it only to signed-out visitors who haven't closed it", async () => {
-  const { showSignInBanner } = await import("./sign-in-banner");
-  expect(showSignInBanner([])).toBe(true);
-  expect(showSignInBanner(cookies("__client_uat=0", "theme=dark"))).toBe(true);
-  expect(showSignInBanner(cookies("__client_uat=1797900000"))).toBe(false);
-  expect(showSignInBanner(cookies("signUpBannerDismissed=true"))).toBe(false);
-});
-
-test("closing it hides it now and on the server's next page", async () => {
-  const { banner, written } = await browser();
+test("closing it hides it now and before the next page is painted", async () => {
+  const { bannerDismissed, dismissBanner, hiddenOnLoad, subscribeBanner } = await browser({});
   const listener = vi.fn();
-  banner.subscribeBanner(listener);
-  expect(banner.bannerDismissed()).toBe(false);
-  banner.dismissBanner();
+  subscribeBanner(listener);
+  expect([bannerDismissed(), hiddenOnLoad()]).toEqual([false, false]);
+  dismissBanner();
   expect(listener).toHaveBeenCalledOnce();
-  expect(banner.bannerDismissed()).toBe(true);
-  expect(banner.showSignInBanner(written())).toBe(false);
+  expect([bannerDismissed(), hiddenOnLoad()]).toEqual([true, true]);
 });
 
-test("one closed before the cookie existed is carried over", async () => {
-  const { banner, written } = await browser({ signUpBannerDismissed: "true" });
-  banner.keepBannerDismissed();
-  expect(banner.showSignInBanner(written())).toBe(false);
+test("one closed long ago stays closed", async () => {
+  const { bannerDismissed, hiddenOnLoad } = await browser({ signUpBannerDismissed: "true" });
+  expect([bannerDismissed(), hiddenOnLoad()]).toEqual([true, true]);
 });
 
-test("nothing is written for someone who hasn't closed it", async () => {
-  const { banner, written } = await browser();
-  banner.keepBannerDismissed();
-  expect(banner.showSignInBanner(written())).toBe(true);
-});
-
-test("it can be closed when the browser refuses localStorage", async () => {
-  const { banner } = await browser({}, false);
-  expect(banner.bannerDismissed()).toBe(false);
-  banner.dismissBanner();
-  expect(banner.bannerDismissed()).toBe(true);
+test("a browser that refuses to save shows it, and can still close it", async () => {
+  const { bannerDismissed, dismissBanner, hiddenOnLoad } = await browser(null);
+  expect([bannerDismissed(), hiddenOnLoad()]).toEqual([false, false]);
+  dismissBanner();
+  expect(bannerDismissed()).toBe(true);
 });

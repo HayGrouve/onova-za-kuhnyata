@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { fetchQuery } from "convex/nextjs";
 import { api } from "../convex/_generated/api";
 import { hasFilterParams, PAGE_SIZE } from "@/lib/home-filters";
-import { showSignInBanner } from "@/lib/sign-in-banner";
+import { hasSessionCookie } from "@/lib/session-cookie";
 import { Home } from "./home-page";
 
 // Title, description and Open Graph come from the root layout.
@@ -39,5 +39,5 @@ export default async function HomePage({
   }
   // Filtered views load in the browser, where the filters are
   const initial = hasFilterParams(params) ? [] : await newestPublicRecipes();
-  return <Home initial={initial} signInBanner={showSignInBanner((await cookies()).getAll())} />;
+  return <Home initial={initial} signedOut={!hasSessionCookie((await cookies()).getAll())} />;
 }

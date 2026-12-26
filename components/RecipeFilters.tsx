@@ -164,7 +164,7 @@ export function RecipeFilters({
 /** Moves freely; the recipes are looked for once, when it comes to rest. */
 function MaxTime({ value, onChange }: { value: number; onChange: (val: number) => void }) {
   const [time, setTime] = useState(value);
-  const [isDragging, setIsDragging] = useState(false);
+  const [movedBy, setMovedBy] = useState<"pointer" | "keys" | null>(null);
 
   // Changed from outside, e.g. by "Нулирай"
   const [seenValue, setSeenValue] = useState(value);
@@ -177,11 +177,12 @@ function MaxTime({ value, onChange }: { value: number; onChange: (val: number) =
     if (time !== value) onChange(time);
   });
   useEffect(() => {
-    if (isDragging) return;
-    // The pause is for the arrow keys, which come one step at a time
-    const timer = setTimeout(settle, 300);
+    // Until it's let go
+    if (movedBy === "pointer") return;
+    // The arrow keys come one step at a time
+    const timer = setTimeout(settle, movedBy === "keys" ? 300 : 0);
     return () => clearTimeout(timer);
-  }, [time, isDragging]);
+  }, [time, movedBy]);
   // Closed before the pause was over
   useEffect(() => () => settle(), []);
 
@@ -196,8 +197,9 @@ function MaxTime({ value, onChange }: { value: number; onChange: (val: number) =
       <Slider
         value={[time]}
         onValueChange={([next]) => setTime(next)}
-        onPointerDown={() => setIsDragging(true)}
-        onLostPointerCapture={() => setIsDragging(false)}
+        onPointerDown={() => setMovedBy("pointer")}
+        onLostPointerCapture={() => setMovedBy(null)}
+        onKeyDown={() => setMovedBy("keys")}
         // On the way to another button, which may be "Нулирай"
         onBlur={() => {
           if (time !== value) onChange(time);
