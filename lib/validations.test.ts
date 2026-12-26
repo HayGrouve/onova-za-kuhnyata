@@ -15,6 +15,12 @@ test("a name, one ingredient and one step are enough", () => {
   expect(recipeSchema.parse({ ...minimal, servings: "4" }).servings).toBe(4);
 });
 
+test("difficulty can be left empty", () => {
+  expect(recipeSchema.parse({ ...minimal, difficulty: null }).difficulty).toBeNull();
+  expect(recipeSchema.parse(minimal).difficulty).toBeUndefined();
+  expect(recipeSchema.safeParse({ ...minimal, difficulty: "none" }).success).toBe(false);
+});
+
 test("every message is in Bulgarian", () => {
   const result = recipeSchema.safeParse({
     title: "",

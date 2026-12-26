@@ -36,7 +36,7 @@ import { sourceHost } from "@/lib/source-url";
 import { offerInstallLater } from "@/lib/install-offer";
 import { PREDEFINED_TAGS, RECIPE_LIMITS } from "@/lib/constants";
 import { cn, pluralize, scrollBehavior } from "@/lib/utils";
-import { DIFFICULTIES, difficultyLabel, tagLabel, visibilityHint } from "@/lib/labels";
+import { DIFFICULTIES, NO_DIFFICULTY, difficultyLabel, tagLabel, visibilityHint } from "@/lib/labels";
 import { FormSection, type SectionMeta } from "./FormSection";
 import {
   errorMessage,
@@ -531,13 +531,14 @@ function ExtrasEditor({
         <div className="col-span-2 space-y-2 md:col-span-1">
           <Label htmlFor="import-difficulty">Трудност</Label>
           <Select
-            value={form.difficulty || undefined}
-            onValueChange={(v) => setForm({ difficulty: v as Difficulty })}
+            value={form.difficulty || NO_DIFFICULTY}
+            onValueChange={(v) => setForm({ difficulty: v === NO_DIFFICULTY ? "" : (v as Difficulty) })}
           >
             <SelectTrigger id="import-difficulty" className="w-full">
-              <SelectValue placeholder="Не е избрана" />
+              <SelectValue />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value={NO_DIFFICULTY}>Не е избрана</SelectItem>
               {DIFFICULTIES.map((value) => (
                 <SelectItem key={value} value={value}>
                   {difficultyLabel(value)}

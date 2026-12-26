@@ -72,7 +72,7 @@ import { sourceHost } from "@/lib/source-url";
 import { uploadImage } from "@/lib/upload-image";
 import { PREDEFINED_TAGS } from "@/lib/constants";
 import { cn, hasFinePointer, pluralize, scrollBehavior } from "@/lib/utils";
-import { DIFFICULTIES, difficultyLabel, tagLabel, visibilityHint } from "@/lib/labels";
+import { DIFFICULTIES, NO_DIFFICULTY, difficultyLabel, tagLabel, visibilityHint } from "@/lib/labels";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -257,13 +257,17 @@ function ExtrasFields({ form }: SectionFormProps) {
           render={({ field }) => (
             <FormItem>
               <FormLabel>Трудност</FormLabel>
-              <Select onValueChange={field.onChange} value={field.value}>
+              <Select
+                onValueChange={(v) => field.onChange(v === NO_DIFFICULTY ? null : v)}
+                value={field.value ?? NO_DIFFICULTY}
+              >
                 <FormControl>
                   <SelectTrigger>
-                    <SelectValue placeholder="Избери трудност" />
+                    <SelectValue />
                   </SelectTrigger>
                 </FormControl>
                 <SelectContent>
+                  <SelectItem value={NO_DIFFICULTY}>Не е избрана</SelectItem>
                   {DIFFICULTIES.map((value) => (
                     <SelectItem key={value} value={value}>
                       {difficultyLabel(value)}
@@ -450,10 +454,15 @@ function SectionNav({
 
 // --- Main Component ---
 
-function CreateRecipeContent() {
+// Next keeps the page's state when only ?edit= changes, so every recipe, and a
+// new one, gets a form of its own.
+function RecipeFormForUrl() {
+  const editId = useSearchParams().get("edit") as Id<"recipes"> | null;
+  return <CreateRecipeContent key={editId} editId={editId} />;
+}
+
+function CreateRecipeContent({ editId }: { editId: Id<"recipes"> | null }) {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const editId = searchParams.get("edit") as Id<"recipes"> | null;
 
   const generateUploadUrl = useOnlineMutation(api.recipes.generateUploadUrl, "repeat");
   const createRecipe = useOnlineMutation(api.recipes.create, "wait");
@@ -490,7 +499,7 @@ function CreateRecipeContent() {
       cookingTime: undefined,
       calories: undefined,
       servings: undefined,
-      difficulty: undefined,
+      difficulty: null,
     },
     mode: "onTouched",
     // handleSave goes to the first problem itself; it may be in a closed section
@@ -514,11 +523,7 @@ function CreateRecipeContent() {
         tags: existingRecipe.tags || [],
         isPublic: existingRecipe.isPublic || false,
         cookingTime: existingRecipe.cookingTime,
-        difficulty: existingRecipe.difficulty as
-          | "Easy"
-          | "Medium"
-          | "Hard"
-          | undefined,
+        difficulty: (existingRecipe.difficulty ?? null) as RecipeFormValues["difficulty"],
         calories: existingRecipe.calories,
         servings: existingRecipe.servings,
       });
@@ -567,8 +572,10 @@ function CreateRecipeContent() {
   const [confirmLeave, setConfirmLeave] = useState(false);
   // What "Изхвърли" does: go back (Cancel, Back button) or follow the clicked link
   const discardRef = useRef<() => void>(() => {});
+  const discardConfirmed = useRef(false);
   const askToLeave = (proceed: () => void) => {
     discardRef.current = proceed;
+    discardConfirmed.current = false;
     setConfirmLeave(true);
   };
   const leaveGuard = useLeaveGuard(hasUnsavedChanges, askToLeave);
@@ -650,7 +657,8 @@ function CreateRecipeContent() {
         tags: data.tags,
         isPublic: data.isPublic,
         cookingTime: data.cookingTime,
-        difficulty: data.difficulty,
+        // Leaving it out clears it
+        difficulty: data.difficulty ?? undefined,
         calories: data.calories,
         servings: data.servings ?? null,
       };
@@ -879,7 +887,15 @@ function CreateRecipeContent() {
       </div>
 
       <AlertDialog open={confirmLeave} onOpenChange={setConfirmLeave}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(e) => {
+            if (!discardConfirmed.current) return;
+            // Leave only once the dialog is gone. If it went together with the
+            // header menu under it, the next page would ignore every click.
+            e.preventDefault();
+            discardRef.current();
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Да изхвърля ли промените?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -891,7 +907,9 @@ function CreateRecipeContent() {
           <AlertDialogFooter>
             <AlertDialogCancel>Остани</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => discardRef.current()}
+              onClick={() => {
+                discardConfirmed.current = true;
+              }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               Изхвърли
@@ -913,7 +931,7 @@ export default function CreateRecipe() {
         </div>
       }
     >
-      <CreateRecipeContent />
+      <RecipeFormForUrl />
     </Suspense>
   );
 }

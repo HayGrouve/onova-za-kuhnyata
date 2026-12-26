@@ -10,7 +10,9 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { RecipeDraft } from "@/convex/importRecipe";
 import { parsePublicUrl } from "@/convex/publicUrl";
 import { compressImage } from "@/lib/image-utils";
+import { draftToOpen } from "@/lib/import-drafts";
 import { uploadImage } from "@/lib/upload-image";
+import { Button } from "@/components/ui/button";
 import { SourceStep, type SourceError } from "./SourceStep";
 import { WorkingState, type WorkingStage } from "./WorkingState";
 import { ReviewStep } from "./ReviewStep";
@@ -31,6 +33,8 @@ type Phase =
   | { name: "working"; kind: SourceKind; stage: WorkingStage }
   | { name: "review"; editor: Editor };
 
+const DISCARDED_TOAST = "import-discarded";
+
 const NO_COOLDOWN: Record<SourceKind, number> = { link: 0, text: 0, photo: 0 };
 
 export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; initialText?: string }) {
@@ -46,6 +50,8 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
   const [photo, setPhoto] = useState<{ file: File; previewUrl: string } | null>(null);
   const [textContextUrl, setTextContextUrl] = useState<string | null>(null);
   const [error, setError] = useState<SourceError | null>(null);
+  // Unfinished drafts that made way for a shared link
+  const [waiting, setWaiting] = useState<Editor[]>([]);
 
   // AI imports share a 30s per-user cooldown per kind on the backend
   const [cooldownUntil, setCooldownUntil] = useState(NO_COOLDOWN);
@@ -79,26 +85,36 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setHydrated(true);
     if (!restored) return;
-    if (!initialUrl && !initialText) {
+    // The address loses the shared link once it's stored (below), so one that is
+    // still there was shared just now, and a reload comes back to the draft
+    const shared = window.location.search ? (initialUrl ?? initialText) : undefined;
+    if (!shared) {
       setTab(restored.tab);
       setUrl(restored.url);
       setText(restored.text);
       setTextContextUrl(restored.textContextUrl);
     }
-    if (restored.editor) setPhase({ name: "review", editor: restored.editor });
+    const { open, waiting } = draftToOpen(restored.editor, restored.waiting, shared);
+    setWaiting(waiting);
+    if (open) setPhase({ name: "review", editor: open });
   }, [initialUrl, initialText]);
 
   useEffect(() => {
     // Wait for the restore above, or the empty initial state would overwrite it
     if (!hydrated || saved.current) return;
-    saveSession({
+    const stored = saveSession({
       tab,
       url,
       text,
       textContextUrl,
       editor: phase.name === "review" ? phase.editor : null,
+      waiting,
     });
-  }, [hydrated, phase, tab, url, text, textContextUrl]);
+    if (stored && window.location.search) {
+      // The copied state keeps Next's router happy
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    }
+  }, [hydrated, phase, tab, url, text, textContextUrl, waiting]);
 
   // Actions can't be aborted; a newer run (or a cancel) just ignores the old result
   const runId = useRef(0);
@@ -174,8 +190,17 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
     setPhase({ name: "source" });
     window.scrollTo({ top: 0 });
     toast("Черновата е изхвърлена", {
+      id: DISCARDED_TOAST,
       action: { label: "Отмени", onClick: () => setPhase({ name: "review", editor: discarded }) },
     });
+  };
+
+  const resume = (editor: Editor) => {
+    // Its "Отмени" would now put the discarded draft over this one
+    toast.dismiss(DISCARDED_TOAST);
+    setWaiting((drafts) => drafts.filter((d) => d !== editor));
+    setPhase({ name: "review", editor });
+    window.scrollTo({ top: 0 });
   };
 
   const changePhoto = (file: File | null) => {
@@ -199,6 +224,26 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
           <OfflineNotice className="mt-4">За да прочета рецептата, трябва интернет.</OfflineNotice>
         )}
       </header>
+
+      {phase.name === "source" &&
+        waiting.map((editor) => (
+          <div
+            key={editor.draftId}
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border bg-card p-4 text-sm"
+          >
+            <p id={`waiting-${editor.draftId}`} className="min-w-0 break-words">
+              Имаш незапазена рецепта: {editor.form.title.trim() || "без заглавие"}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              aria-describedby={`waiting-${editor.draftId}`}
+              onClick={() => resume(editor)}
+            >
+              Продължи започнатата
+            </Button>
+          </div>
+        ))}
 
       {phase.name === "source" && (
         <SourceStep
@@ -238,6 +283,9 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
           onSaved={() => {
             saved.current = true;
             clearSession();
+            if (waiting.length > 0) {
+              saveSession({ tab: "link", url: "", text: "", textContextUrl: null, editor: null, waiting });
+            }
           }}
         />
       )}

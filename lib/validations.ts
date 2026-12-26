@@ -33,7 +33,8 @@ export const recipeSchema = z.object({
   cookingTime: optionalNumber(1, L.cookingTime, `Времето трябва да е между 1 и ${L.cookingTime} минути.`),
   calories: optionalNumber(0, L.calories, `Калориите трябва да са между 0 и ${L.calories}.`),
   servings: optionalNumber(1, L.servings, `Рецептата може да е за 1 до ${L.servings} души.`),
-  difficulty: z.enum(["Easy", "Medium", "Hard"]).optional(),
+  // null when there's none: react-hook-form shows the loaded value again for undefined
+  difficulty: z.enum(["Easy", "Medium", "Hard"]).nullish(),
   ingredients: rows("Съставката", L.ingredientLength, "Добави поне една съставка.", L.ingredients,
     `Рецептата може да има най-много ${L.ingredients} съставки.`),
   steps: rows("Стъпката", L.stepLength, "Добави поне една стъпка.", L.steps,
