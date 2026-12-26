@@ -55,13 +55,13 @@ import {
   Kbd,
   MEAL_TYPES,
   OPEN_EVENT,
-  isPaletteKey,
   matches,
   searchOf,
   todayName,
   useModKey,
 } from "./shared";
 import { dayLabel, mealTypeLabel } from "@/lib/labels";
+import { isPaletteKey } from "@/lib/palette-keys";
 import { nextPlanned, plannedCookHref, plannedLabel, plannedRecipeHref } from "@/lib/portions";
 
 type RecipeRef = { _id: Id<"recipes">; title: string };

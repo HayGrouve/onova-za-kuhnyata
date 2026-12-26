@@ -5,7 +5,8 @@
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useConvexAuth } from "convex/react";
 import { sayOffline } from "@/hooks/use-online";
-import { OPEN_EVENT, isPaletteKey, searchOf } from "./shared";
+import { isLostLetter, isPaletteKey } from "@/lib/palette-keys";
+import { OPEN_EVENT, searchOf } from "./shared";
 
 /** Lets the page load first; after that ⌘K opens at once, and without a connection too. */
 const PRELOAD_MS = 2000;
@@ -21,30 +22,38 @@ export function GlobalCommandPalette() {
 function PaletteOnDemand() {
   const [opened, setOpened] = useState<{ Palette: ComponentType<{ initialSearch: string }>; search: string }>();
   const isOpened = !!opened;
-  // What the palette opens with, while its code is on the way
+  // What the palette opens with, while its code is on the way; null when nobody waits for it
   const wanted = useRef<string | null>(null);
 
   useEffect(() => {
     if (isOpened) return;
     let isGone = false;
     const open = (search: string) => {
-      const isLoading = wanted.current !== null;
       wanted.current = search;
-      if (isLoading) return;
       load()
         .then(({ CommandPalette }) => {
-          if (!isGone) setOpened({ Palette: CommandPalette, search: wanted.current ?? "" });
+          if (!isGone && wanted.current !== null) setOpened({ Palette: CommandPalette, search: wanted.current });
         })
         .catch(() => {
+          if (!isGone && wanted.current !== null) sayOffline();
           wanted.current = null;
-          if (!isGone) sayOffline();
         });
     };
     const onKey = (e: KeyboardEvent) => {
       if (isPaletteKey(e)) {
         e.preventDefault();
-        open(wanted.current ?? "");
-      } else if (wanted.current !== null && isLostLetter(e)) {
+        // Held down, it isn't a second press
+        if (e.repeat) return;
+        // Again while it loads: closed before it opened
+        if (wanted.current === null) open("");
+        else wanted.current = null;
+      } else if (wanted.current === null) {
+        return;
+      } else if (e.key === "Escape") {
+        wanted.current = null;
+      } else if (e.key === "Backspace") {
+        wanted.current = wanted.current.slice(0, -1);
+      } else if (isLostLetter(e)) {
         // Typed right after ⌘K: it's meant for the search box
         e.preventDefault();
         wanted.current += e.key;
@@ -64,10 +73,4 @@ function PaletteOnDemand() {
   }, [isOpened]);
 
   return opened ? <opened.Palette initialSearch={opened.search} /> : null;
-}
-
-/** A letter that would go nowhere, because no text field has the focus. */
-function isLostLetter(e: KeyboardEvent) {
-  if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return false;
-  return !(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]"));
 }

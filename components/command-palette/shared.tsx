@@ -14,10 +14,6 @@ export function openCommandPalette(search?: string) {
 /** The search `openCommandPalette` was called with. */
 export const searchOf = (e: Event) => (e as CustomEvent<{ search?: string }>).detail?.search ?? "";
 
-/** ⌘K / Ctrl+K */
-export const isPaletteKey = (e: KeyboardEvent) =>
-  e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
-
 export const DAYS = [
   "Monday",
   "Tuesday",
