@@ -80,7 +80,11 @@ function NoPhoto({ title }: { title: string }) {
   );
 }
 
-/** Recipe photo, or the dish's initial when there's no photo or it fails to load. */
+/**
+ * Recipe photo, or the dish's initial when there's no photo or it fails to
+ * load. The optimizer can refuse a photo that is fine (its quota runs out), so
+ * the original gets one try before the initial.
+ */
 export function RecipePhoto({
   src,
   title,
@@ -96,20 +100,25 @@ export function RecipePhoto({
   priority?: boolean;
   className?: string;
 }) {
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ src: string; original: boolean }>();
+  const failed = failure?.src === src ? failure : undefined;
   return (
     <div className={cn("relative overflow-hidden bg-muted", className)}>
-      {!src || failed === src ? (
+      {!src || failed?.original ? (
         <NoPhoto title={title} />
       ) : (
         <Image
+          // A new element for the original: the old one would show its alt text meanwhile
+          key={failed ? "original" : "optimized"}
           src={src}
           alt={alt}
           fill
           sizes={sizes}
           priority={priority}
+          unoptimized={!!failed}
           className="object-cover"
-          onError={() => setFailed(src)}
+          // Only the optimizer's photos have a srcset
+          onError={(event) => setFailure({ src, original: !event.currentTarget.srcset })}
         />
       )}
     </div>

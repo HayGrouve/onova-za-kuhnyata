@@ -171,6 +171,8 @@ function PhotoField({
               fill
               sizes="384px"
               className="object-cover"
+              // A saved photo must show here even when the optimizer refuses it
+              unoptimized
             />
             <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
               <span className="font-medium text-white">Смени снимката</span>

@@ -34,6 +34,12 @@ const nextConfig: NextConfig = {
   images: {
     // Photos from a Convex backend on this machine can't go through the optimizer
     unoptimized: /\/\/(127\.0\.0\.1|localhost)/.test(process.env.NEXT_PUBLIC_CONVEX_URL ?? ""),
+    // Every size of every photo counts towards Vercel's quota, so keep few.
+    // 828 is also asked for by lib/og-photo.ts.
+    deviceSizes: [640, 828, 1200, 1920],
+    imageSizes: [128, 256, 384],
+    // 31 days: a recipe photo's address never gets another photo
+    minimumCacheTTL: 2678400,
     remotePatterns: [
       {
         protocol: "https",
