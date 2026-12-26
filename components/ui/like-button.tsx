@@ -40,7 +40,7 @@ export function LikeButton({
           isFavorite
             ? "fill-primary text-primary"
             : "text-muted-foreground hover:text-primary",
-          isAnimating && "animate-ping"
+          isAnimating && "motion-safe:animate-ping"
         )}
       />
     </Button>

@@ -9,9 +9,10 @@ const securityHeaders = [
   {
     key: "Permissions-Policy",
     // Used here: recipe photos, voice control and the screen staying on in
-    // cook mode, sharing and copying a link
+    // cook mode, copying a link. Sharing one ("web-share") is allowed to our own
+    // pages without being named, and Chrome on some systems warns about the name.
     value: [
-      ...["camera", "microphone", "screen-wake-lock", "web-share", "clipboard-write"].map((name) => `${name}=(self)`),
+      ...["camera", "microphone", "screen-wake-lock", "clipboard-write"].map((name) => `${name}=(self)`),
       ...["geolocation", "payment", "usb", "serial", "hid", "midi", "display-capture"].map((name) => `${name}=()`),
     ].join(", "),
   },
