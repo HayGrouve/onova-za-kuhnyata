@@ -36,6 +36,7 @@ import {
   Sparkles,
   Loader2,
   MoreHorizontal,
+  Share2,
 } from "lucide-react";
 import { useState, useMemo, useEffect } from "react";
 import { toast } from "sonner";
@@ -43,6 +44,7 @@ import { cn, pluralize } from "@/lib/utils";
 import { errorText } from "@/lib/error-text";
 import { aisleLabel } from "@/lib/labels";
 import type { ListItem } from "@/lib/offline-list";
+import { listText, shareOrCopy } from "@/lib/share";
 import { mergeLines, type MergedLine } from "@/lib/shopping-lines";
 
 type Section = { id: string; title: string; lines: MergedLine<ListItem>[] };
@@ -203,6 +205,12 @@ export default function ShoppingListPage() {
 
   const sections = useMemo(() => toSections(items ?? [], groupBy), [items, groupBy]);
 
+  const handleShare = async (text: string) => {
+    const result = await shareOrCopy({ title: "Списък за пазаруване", text }, text);
+    if (result === "copied") toast.success("Списъкът е копиран");
+    if (result === "failed") toast.error("Не успях да копирам списъка", { description: "Опитай пак." });
+  };
+
   if (items === undefined) {
     return (
       <div className="container mx-auto p-4 max-w-2xl space-y-4">
@@ -228,6 +236,7 @@ export default function ShoppingListPage() {
   }
 
   const hasChecked = items.some((i) => i.isChecked);
+  const textToShare = listText(sections);
   const hasUnsorted = items.some((i) => i.category === "Other" && !i.isChecked);
 
   return (
@@ -243,6 +252,10 @@ export default function ShoppingListPage() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={!textToShare} onSelect={() => void handleShare(textToShare)}>
+                <Share2 className="h-4 w-4" />
+                Сподели
+              </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={!hasChecked}
                 onSelect={handleClearChecked}
