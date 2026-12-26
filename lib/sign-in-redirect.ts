@@ -14,3 +14,7 @@ export function signInReturnUrl(target: string | null, origin: string): string {
   }
   return new URL("/", origin).toString();
 }
+
+/** The link to sign in from `address` (path and query) and come back to it. */
+export const signInHref = (address: string) =>
+  address === "/" ? "/sign-in" : `/sign-in?redirect_url=${encodeURIComponent(address)}`;

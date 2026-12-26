@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, useEffect, useMemo, useRef } from "react";
+import { Suspense, useState, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   Authenticated,
   Unauthenticated,
@@ -50,9 +50,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { LikeButton } from "@/components/ui/like-button";
 import { useSearchParams } from "next/navigation";
 import { InstallLine } from "@/components/install-line";
+import { SignInLink } from "@/components/SignInLink";
 import { RecipeFilters } from "@/components/RecipeFilters";
-import { plannedCookHref, plannedRecipeHref } from "@/lib/portions";
+import { plannedCookHref, plannedDinner, plannedRecipeHref } from "@/lib/portions";
 import { isoDate, weekdayOf, WEEK_DAYS } from "@/lib/shopping-lines";
+import { bannerDismissed, dismissBanner, keepBannerDismissed, subscribeBanner } from "@/lib/sign-in-banner";
 import { toast } from "sonner";
 import {
   Sheet,
@@ -123,7 +125,14 @@ function useHomeFilters() {
   };
 }
 
-function HomeContent({ initial }: { initial: Recipe[] }) {
+type HomeProps = {
+  /** The newest public recipes, for the first look */
+  initial: Recipe[];
+  /** The visitor is signed out and hasn't closed the banner */
+  signInBanner: boolean;
+};
+
+function HomeContent({ initial, signInBanner }: HomeProps) {
   const { filters, search, setSearch, change, clear } = useHomeFilters();
   const { query, tags, difficulty, maxTime, favorites, mine } = filters;
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -222,9 +231,7 @@ function HomeContent({ initial }: { initial: Recipe[] }) {
 
   return (
     <div className="container mx-auto px-4 pb-16 pt-6 md:pt-10">
-      <Unauthenticated>
-        <SignInBanner />
-      </Unauthenticated>
+      <SignInBanner show={signInBanner} />
       <Authenticated>
         <InstallLine />
       </Authenticated>
@@ -403,18 +410,33 @@ function Discover({
   );
 }
 
+type Featured = Pick<Recipe, "_id" | "title" | "imageUrl"> &
+  Partial<Pick<Recipe, "description" | "cookingTime" | "difficulty" | "authorName">>;
+
 /** Tonight's planned dinner if there is one, otherwise the newest recipe with a photo. */
 function Feature({ recipes }: { recipes: Recipe[] }) {
   const { isAuthenticated } = useConvexAuth();
   const week = useQuery(api.mealPlans.getWeek, isAuthenticated ? {} : "skip");
   const today = WEEK_DAYS[weekdayOf(isoDate(new Date()))];
-  const tonight = week?.find((m) => m.date === today && m.mealType.toLowerCase() === "dinner");
-  const planned = tonight && recipes.find((r) => r._id === tonight.recipeId);
-  const recipe = planned || recipes.find((r) => r.imageUrl) || recipes[0];
+  const tonight = week && plannedDinner(week, today);
+  const planned: Featured | undefined = tonight && (
+    recipes.find((r) => r._id === tonight.recipeId) ?? {
+      // Not among the recipes loaded so far: the plan knows enough to show it
+      _id: tonight.recipeId,
+      title: tonight.recipeTitle,
+      imageUrl: tonight.recipeImage,
+    }
+  );
+  const recipe: Featured | undefined = planned ?? recipes.find((r) => r.imageUrl) ?? recipes[0];
   if (!recipe) return null;
-  const href = plannedRecipeHref(recipe._id, planned ? tonight : undefined);
+  const href = plannedRecipeHref(recipe._id, tonight);
   // Not from the plan: cook mode picks up where it was left
-  const cookHref = planned ? plannedCookHref(recipe._id, tonight) : `/recipe/${recipe._id}/cook`;
+  const cookHref = tonight ? plannedCookHref(recipe._id, tonight) : `/recipe/${recipe._id}/cook`;
+  const facts = [
+    formatMinutes(recipe.cookingTime),
+    recipe.difficulty && difficultyLabel(recipe.difficulty),
+    recipe.authorName && `от ${recipe.authorName}`,
+  ].filter(Boolean);
 
   return (
     <section className="mt-12 grid overflow-hidden rounded-2xl border bg-card md:grid-cols-[1.4fr_1fr]">
@@ -440,15 +462,7 @@ function Feature({ recipes }: { recipes: Recipe[] }) {
         {recipe.description && (
           <p className="line-clamp-3 max-w-[50ch] text-muted-foreground">{recipe.description}</p>
         )}
-        <p className="text-sm text-muted-foreground">
-          {[
-            formatMinutes(recipe.cookingTime),
-            recipe.difficulty && difficultyLabel(recipe.difficulty),
-            recipe.authorName && `от ${recipe.authorName}`,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
+        {facts.length > 0 && <p className="text-sm text-muted-foreground">{facts.join(" · ")}</p>}
         <div className="mt-2 flex flex-wrap gap-2">
           <Authenticated>
             <Button asChild size="lg">
@@ -553,12 +567,7 @@ function PantryResults({
       <p className="mt-10 text-muted-foreground" role="status">
         {insteadOf !== undefined && "Няма рецепта с такова име. "}
         Търсенето по продуктите, които имаш, иска Акаунт.{" "}
-        <Link
-          href={`/sign-in?redirect_url=${encodeURIComponent(`/?q=${encodeURIComponent(terms.join(", "))}`)}`}
-          className="font-medium text-foreground underline underline-offset-4"
-        >
-          Вход
-        </Link>
+        <SignInLink className="font-medium text-foreground underline underline-offset-4">Вход</SignInLink>
       </p>
     );
   }
@@ -699,7 +708,7 @@ function ResultsSkeleton() {
   );
 }
 
-export function Home({ initial }: { initial: Recipe[] }) {
+export function Home(props: HomeProps) {
   return (
     <div className="min-h-screen bg-background">
       <Suspense
@@ -711,7 +720,7 @@ export function Home({ initial }: { initial: Recipe[] }) {
           </div>
         }
       >
-        <HomeContent initial={initial} />
+        <HomeContent {...props} />
       </Suspense>
     </div>
   );
@@ -743,21 +752,12 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
   );
 }
 
-const BANNER_DISMISSED_KEY = "signUpBannerDismissed";
+function SignInBanner({ show }: { show: boolean }) {
+  const { isAuthenticated } = useConvexAuth();
+  const dismissed = useSyncExternalStore(subscribeBanner, bannerDismissed, () => false);
+  useEffect(keepBannerDismissed, []);
 
-function SignInBanner() {
-  const [dismissed, setDismissed] = useState(true);
-
-  useEffect(() => {
-    // Read after mount to avoid a hydration mismatch
-    const timer = setTimeout(
-      () => setDismissed(localStorage.getItem(BANNER_DISMISSED_KEY) === "true"),
-      0
-    );
-    return () => clearTimeout(timer);
-  }, []);
-
-  if (dismissed) return null;
+  if (!show || isAuthenticated || dismissed) return null;
 
   return (
     <div className="mb-6 flex items-center gap-3 rounded-2xl bg-primary/10 px-4 py-2.5 text-sm">
@@ -768,13 +768,10 @@ function SignInBanner() {
         </span>
       </p>
       <Button asChild size="sm">
-        <Link href="/sign-in">Вход</Link>
+        <SignInLink>Вход</SignInLink>
       </Button>
       <button
-        onClick={() => {
-          localStorage.setItem(BANNER_DISMISSED_KEY, "true");
-          setDismissed(true);
-        }}
+        onClick={dismissBanner}
         className="-m-1.5 grid place-items-center rounded-full p-1.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground touch:-m-2 touch:size-11"
         aria-label="Скрий"
       >

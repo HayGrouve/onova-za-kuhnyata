@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   nextPlanned,
+  plannedDinner,
   plannedAmount,
   plannedCookHref,
   plannedLabel,
@@ -100,4 +101,17 @@ test("the recipe page's address carries only an amount that isn't its own", () =
   expect(recipeHref("r1", 1, 4)).toBe("/recipe/r1");
   expect(recipeHref("r1", 1.5, 4)).toBe("/recipe/r1?people=6");
   expect(recipeHref("r1", 2, undefined)).toBe("/recipe/r1?scale=2");
+});
+
+test("today's dinner is the first one that can still be read", () => {
+  const meal = (date: string, mealType: string, recipeTitle?: string) => ({ date, mealType, recipeTitle });
+  const week = [
+    meal("Monday", "lunch", "Супа"),
+    meal("Monday", "dinner"),
+    meal("Monday", "Dinner", "Мусака"),
+    meal("Tuesday", "dinner"),
+  ];
+  expect(plannedDinner(week, "Monday")?.recipeTitle).toBe("Мусака");
+  expect(plannedDinner(week, "Tuesday")).toBeUndefined();
+  expect(plannedDinner(week, "Wednesday")).toBeUndefined();
 });
