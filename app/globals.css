@@ -242,4 +242,15 @@
   li {
     break-inside: avoid;
   }
+  h2 {
+    break-after: avoid;
+  }
+  /* The room for the bars on the screen would print a blank last page */
+  div:has(> #main) {
+    min-height: 0;
+    padding-bottom: 0;
+  }
+  body:has([data-timer-bar]) {
+    padding-bottom: 0;
+  }
 }
