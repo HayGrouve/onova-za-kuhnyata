@@ -17,6 +17,8 @@ export type CookTimer = {
   endsAt: number;
   /** Remaining ms while paused. */
   remainingMs: number;
+  /** Epoch ms when the alarm of a finished timer gives up. */
+  ringUntil?: number;
 };
 
 export type NewTimer = Pick<CookTimer, "recipeId" | "recipeTitle" | "step" | "sourceKey" | "label"> & {
@@ -70,12 +72,32 @@ export const addMinuteTo = (timers: CookTimer[], id: string, now: number) =>
     return { ...t, endsAt: t.endsAt + MINUTE };
   });
 
-/** Marks the timers that ran out, and says which ones to ring for. */
+/** From one ring of the alarm to the next. */
+export const RING_EVERY_MS = 4_000;
+/** A forgotten phone doesn't ring for ever. */
+const RING_FOR_MS = 2 * MINUTE;
+
+/**
+ * Counted from the end of the timer, not from when we noticed: if it ran out
+ * long ago (app closed, phone asleep), whoever opens the app is already
+ * looking at it, so one ring is enough.
+ */
+const ringUntil = (timer: CookTimer, now: number) =>
+  Math.max(timer.endsAt + RING_FOR_MS, now + RING_EVERY_MS);
+
+/** Whether the alarm should be going: something finished and nobody dealt with it. */
+export function isRinging(timers: CookTimer[], now: number): boolean {
+  return timers.some((t) => t.status === "done" && now < (t.ringUntil ?? 0));
+}
+
+/** Marks the timers that ran out, and says which ones to announce. */
 export function finishDue(timers: CookTimer[], now: number) {
   const due = timers.filter((t) => t.status === "running" && t.endsAt <= now);
   if (due.length === 0) return { timers, due };
   return {
-    timers: timers.map((t): CookTimer => (due.includes(t) ? { ...t, status: "done", remainingMs: 0 } : t)),
+    timers: timers.map((t): CookTimer =>
+      due.includes(t) ? { ...t, status: "done", remainingMs: 0, ringUntil: ringUntil(t, now) } : t
+    ),
     due,
   };
 }

@@ -155,10 +155,11 @@ const SAME_UNITS: [RegExp, string][] = [
   [/^(бр\.?|брой|броя|pieces?)$/, "count"],
 ];
 /** Units the amount parser reads as part of the name ("2 дл мляко", "1 кофичка сметана"). */
-const OTHER_UNITS = stems(`
+const OTHER_UNIT_WORDS = `
   дл кофичка кофа плик пликче опаковка тубичка туба стек кора резен връзчица парченце кубче
   кутийка главичка стръкче чувал мрежа каса ролка кесия bag box
-`);
+`;
+const OTHER_UNITS = stems(OTHER_UNIT_WORDS);
 
 const NUMBER_WORDS: Record<string, string> = {
   един: "1", една: "1", едно: "1", два: "2", две: "2", три: "3", четири: "4", пет: "5",
@@ -182,6 +183,8 @@ function tidy(line: string) {
     .replace(/\s+/g, " ")
     .trim()
     .replace(NUMBER_WORD, (word) => NUMBER_WORDS[word.toLowerCase()])
+    // "1 000 г"
+    .replace(/(?<![\p{L}\d.,/]|\d )(\d{1,3}) (000)(?! ?\d)/gu, "$1$2")
     .replace(SIZE, (words) => {
       size = words.trim().toLowerCase();
       return "";
@@ -217,8 +220,8 @@ function readQuantity(raw: string): Reading | null | "unclear" {
     const index = line.indexOf(amount.text, from);
     from = index + amount.text.length;
     const before = line.slice(0, index);
-    // Part of the name: "3,6%", "тип 500"
-    if (/^(?:[.,]\d+)?\s*%/.test(line.slice(from)) || /(?:тип|№|type)\s*$/i.test(before)) return [];
+    // Part of the name: "тип 500"
+    if (/(?:тип|№|type)\s*$/i.test(before)) return [];
     return [{ amount, index }];
   });
   const free = placed.filter(({ amount }) => !amount.fixed && !amount.restates);
@@ -226,6 +229,8 @@ function readQuantity(raw: string): Reading | null | "unclear" {
   if (free.length !== 1) return "unclear";
   // "2 х 400 г": the parser doesn't see the second number, glued to the "х"
   if (/\d\s*[xх×]\s*\d/iu.test(line)) return "unclear";
+  // "1 400 г кисело мляко" may well be one pot of 400 g
+  if (placed.some(({ amount: a }) => !a.fixed && /(?<!\d)\d{1,2} \d{3}(?!\d)/.test(a.text))) return "unclear";
   const { amount, index } = free[0];
 
   let unit = "count";
@@ -286,6 +291,7 @@ function countForm(word: string): string | null {
   if (/[иую]$/.test(w)) return word;
   if (/[ая]$/.test(w)) return word.slice(0, -1) + "и";
   if (/о$/.test(w)) return word.slice(0, -1) + "а";
+  if (/нце$/.test(w)) return word.slice(0, -1) + "а";
   if (/е$/.test(w)) return word + "та";
   if (/й$/.test(w)) return word.slice(0, -1) + "я";
   return /[бвгджзклмнпрстфхцчшщ]$/.test(w) ? word + "а" : null;
@@ -318,13 +324,31 @@ function sumWithoutSize(readings: Reading[]) {
   const usable = many && plural.length ? plural : readings;
   const base = usable.reduce((best, r) => (r.line.length < best.line.length ? r : best));
   const text = withAmount(base, low, high);
-  if (!many || !bare(base) || base.high > 1 || base.index > 0) return text;
+  if (!many || !bare(base) || base.index > 0) return text;
+  if (base.high > 1) return withPacks(text) ?? text;
   // Only "1 домат" to go on: work the form out
   return counted(text);
 }
 
+/** "кофичка" -> "кофички" and "кофички" -> "кофички", for every unit in OTHER_UNIT_WORDS. */
+const PACKS = new Map(
+  OTHER_UNIT_WORDS.trim().split(/\s+/).flatMap((word) => {
+    const many = { дл: "дл", bag: "bags", box: "boxes" }[word] ?? countForm(word) ?? word;
+    return [[word, many], [many, many]] as const;
+  })
+);
+
+/** "3 кофичка сметана" -> "3 кофички сметана"; null when it doesn't start with a pack. */
+function withPacks(text: string) {
+  const [start, number, word = ""] = text.match(/^(\S+\s+)(\p{L}+)/u) ?? [""];
+  const packs = PACKS.get(word.toLowerCase());
+  return packs ? number + packs + text.slice(start.length) : null;
+}
+
 /** "2 домат" -> "2 домата", for a name written for one. */
 function counted(text: string) {
+  const packed = withPacks(text);
+  if (packed) return packed;
   const [, number, name, rest] = text.match(/^(\S+)\s+([\p{L} -]+?)(\s*(?:[,(].*)?)$/u) ?? [];
   if (!name) return text;
   if (!isCyrillic(name)) return /s$/i.test(name) ? text : `${number} ${name}s${rest}`;
@@ -342,8 +366,12 @@ export function scaleLine(line: string, amounts: Amount[], scale: number): strin
   const [before, after] = [readQuantity(line), readQuantity(text)];
   if (!before || !after || before === "unclear" || after === "unclear") return text;
   // "1 голям домат" for one is "3 големи домата" for three
-  if (before.amount.unit || before.high > 1 || after.high <= 1) return text;
-  return withSize(after.index === 0 ? counted(after.line) : after.line, after.size, true);
+  if (before.amount.unit || after.high <= 1) return text;
+  if (before.high > 1) return withPacks(text) ?? text;
+  // The recipe's own forms ("2 червени лука") are in the line already
+  const name = (r: Reading) => r.line.slice(r.index + r.amount.text.length);
+  const plain = after.index === 0 && name(after) === name(before);
+  return withSize(plain ? counted(after.line) : after.line, after.size, true);
 }
 
 /** Just the amount, for the second and later units: "+ 2 с.л." */
@@ -360,7 +388,7 @@ function amountText(readings: Reading[]) {
     high
   );
   if (base.amount.unit) return number + sizes;
-  if (word) return `${number} ${word}${sizes}`;
+  if (word) return `${number} ${(high > 1 && PACKS.get(word.toLowerCase())) || word}${sizes}`;
   return `${number}${isCyrillic(base.line) ? " бр." : ""}${sizes}`;
 }
 

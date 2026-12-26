@@ -109,10 +109,36 @@ const FRACTIONS: Record<string, number> = {
 // "1 1/2", "1/2", "1½", "1 ½", "½", "1.5", "1,5". Alternatives, so wrap it in a group.
 export const NUMBER = String.raw`\d+\s+\d+[/⁄]\d+|\d+[/⁄]\d+|(?:\d+\s*)?[⅛¼⅓½⅔¾]|\d+(?:[.,]\d+)?`;
 const RANGE_SEPARATOR = String.raw`\s*(?:-|–|—|\bto\b|до)\s*`;
-// A number (or range) not glued to a word before it, and not a percentage or temperature
-const NUMBER_RANGE = String.raw`(?<![\p{L}\p{N}.,/])(${NUMBER})(?:(${RANGE_SEPARATOR})(${NUMBER}))?(?![\p{N}%°])`;
+// "1 и 1/2", "1 и ½", "1 и половина", "1 and a half", but not "1 и 2" or "1 с.л. и 1/2 ч.л."
+const AND_PART = String.raw`(?:и|and)\s+(?:(?:половина|a\s+half)(?!\p{L})|\d[/⁄][1-9](?!\d)|[⅛¼⅓½⅔¾])`;
+const SPACE = "[ \u00a0\u2009\u202f]";
+const SMALL_METRIC = UNIT_TABLE.filter(([, info]) => info.base?.factor === 1).map(([word]) => word).join("|");
+// Whole words: "canned" and "пакетиран" aren't packs
+const PACK =
+  String.raw`(?:(?:консерв|бутилк|опаковк|кофичк)[аи]|кути[яи]|(?:пакет|буркан|плик)(?:а|че|чета)?` +
+  String.raw`|(?:can|tin|jar|pack|packet|package|bottle|bag)s?|box(?:es)?)(?!\p{L})`;
+// "1 000 г" is always a thousand. Otherwise a space may as well part a count from
+// a size ("2 200 г сметана", "2 125 г топки"), so only "1 200 г" and "2 500 г" are
+// thousands, or both ends of "2 200 - 2 800 г", with grams or millilitres after them
+// and no pack in the next two words ("1 400 г консерва"). The rest stay two numbers.
+const GROUPED = String.raw`[1-9]\d?${SPACE}\d{3}`;
+const IN_GRAMS = String.raw`\s*(?:${SMALL_METRIC})(?!\p{L})`;
+const THOUSANDS =
+  String.raw`\d{1,3}${SPACE}000(?!${SPACE}?\d)` +
+  String.raw`|(?:1${SPACE}\d{3}|[1-9]\d?${SPACE}500)(?=${IN_GRAMS}(?!\.?\s+(?:\p{L}+\s+)?${PACK}))` +
+  String.raw`|${GROUPED}(?=${RANGE_SEPARATOR}${GROUPED}${IN_GRAMS})|(?=[1-9])(?<=${GROUPED}${RANGE_SEPARATOR})${GROUPED}(?=${IN_GRAMS})`;
+// A number (or range) not glued to a word before it, and not a percentage or
+// temperature, whole or in part: nothing in "3,6%", "2-3 %" or "35-40°" is an amount
+const numberRange = (number: string) =>
+  String.raw`(?<![\p{L}\p{N}.,/])(${number})(?:(${RANGE_SEPARATOR})(${number}))?` +
+  String.raw`(?!\p{N}|[.,]\d|(?:${RANGE_SEPARATOR}(?:${NUMBER}))?\s*[%°])`;
+const NUMBER_RANGE = numberRange(String.raw`\d+\s+${AND_PART}|${THOUSANDS}|${NUMBER}`);
 
-const NUMBER_RANGE_RE = new RegExp(NUMBER_RANGE, "u");
+const NUMBER_RANGE_RE = new RegExp(NUMBER_RANGE, "iu");
+const NO_THOUSANDS_RE = new RegExp(numberRange(String.raw`\d+\s+${AND_PART}|${NUMBER}`), "iu");
+const SIZED_PACK = new RegExp(String.raw`^\.?\s+(?:\p{L}+\s+)?${PACK}`, "iu");
+const CUT_OFF_WHOLE = /\d\s+(?:и|and)\s+$/iu;
+const STARTS_WITH_PART = new RegExp(String.raw`^(?:половина|a\s+half|\d[/⁄]\d|[⅛¼⅓½⅔¾])`, "iu");
 const AMOUNT_RE = new RegExp(
   String.raw`${NUMBER_RANGE}(?:\s*(?:an?\s+)?(${UNIT_PATTERN})(?![\p{L}\p{N}]))?`,
   "giu"
@@ -120,6 +146,10 @@ const AMOUNT_RE = new RegExp(
 
 export function parseNumber(text: string): number {
   const t = text.trim().replace(",", ".").replace("⁄", "/");
+  if (/^(?:половина|a\s+half)$/i.test(t)) return 0.5;
+  const joined = t.match(/^(\d+)\s+(?:и|and)\s+(.+)$/i);
+  if (joined) return Number(joined[1]) + parseNumber(joined[2]);
+  if (/^\d{1,3}\s\d{3}$/.test(t)) return Number(t.replace(/\s/, ""));
   const mixed = t.match(/^(\d+)\s+(\d+)\/(\d+)$/);
   if (mixed) return Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]);
   const fraction = t.match(/^(\d+)\/(\d+)$/);
@@ -129,9 +159,16 @@ export function parseNumber(text: string): number {
   return Number(t);
 }
 
-/** The first number or range in `text`, as written and as values. */
-function findNumber(text: string) {
-  const m = text.match(NUMBER_RANGE_RE);
+/** Whether two readings of a number are the same, but for rounding. */
+const differ = (x: number, y: number) => Math.abs(x - y) > 0.01 * Math.max(x, y);
+
+/**
+ * The first number or range in `text`, as written and as values. `value` is what
+ * it is known to be: with 4, "4 150 г пържоли" is four of them, not 4150 g.
+ */
+function findNumber(text: string, value: number) {
+  let m = text.match(NUMBER_RANGE_RE);
+  if (m && differ(parseNumber(m[1]), value)) m = text.match(NO_THOUSANDS_RE);
   if (!m || m.index === undefined) return null;
   const low = parseNumber(m[1]);
   const high = m[3] === undefined ? undefined : parseNumber(m[3]);
@@ -198,6 +235,10 @@ export function parseAmounts(line: string): Amount[] {
       } else {
         amount.fixed = true;
       }
+    } else if (isMeasure(info) && SIZED_PACK.test(line.slice(index + m[0].length))) {
+      // "2 200 г консерви": a bare count just before makes this the can's size
+      const previous = amounts[amounts.length - 1];
+      if (previous && !previous.unit && !line.slice(previousEnd, index).trim()) amount.fixed = true;
     }
     amounts.push(amount);
     previousEnd = index + m[0].length;
@@ -234,6 +275,11 @@ export function sanitizeAmounts(line: string, raw: unknown): Amount[] | null {
     if (index === -1) return null;
     cursor = index + a.text.length;
     if (!positive(a.value)) return null;
+    const written = findNumber(a.text, a.value);
+    // "3,6%" says which milk, not how much
+    if (/^\s*%/.test(line.slice(cursor)) || (!written && /\d\s*%/.test(a.text))) continue;
+    // Only the "1/2 ч.ч." of "1 и 1/2 ч.ч."
+    if (STARTS_WITH_PART.test(a.text) && CUT_OFF_WHOLE.test(line.slice(0, index))) return null;
 
     const amount: Amount = { text: a.text, value: a.value };
     // "7-oz/200g": the slash and what follows restate the previous amount
@@ -245,11 +291,9 @@ export function sanitizeAmounts(line: string, raw: unknown): Amount[] | null {
       amount.max = a.max;
     }
     // Where the number is written out, it must agree with Gemini's reading
-    const written = findNumber(a.text);
     if (written) {
-      const off = (x: number, y: number) => Math.abs(x - y) > 0.01 * Math.max(x, y);
-      if (off(written.low, amount.value)) return null;
-      if (written.high !== undefined && (amount.max === undefined || off(written.high, amount.max))) {
+      if (differ(written.low, amount.value)) return null;
+      if (written.high !== undefined && (amount.max === undefined || differ(written.high, amount.max))) {
         return null;
       }
     }
@@ -410,17 +454,19 @@ function renderAmount(
 
   // "1/2 a cup" reads fine, "1½ a cups" doesn't
   let text = amount.text.replace(/^(\S+)\s+an?\s+/i, "$1 ");
+  // Before the unit changes: "1 500 г" is a thousand, "1 500 кг" isn't
+  const number = findNumber(text, amount.value);
+  const numberText = `${low}${high === undefined ? "" : `${number?.separator ?? "-"}${high}`}`;
+  // A stored "3%"
+  if (!number && /\d\s*%/.test(text)) return text;
+  // Written out ("half a cup", "една глава"): number plus the unit
+  if (!number) return unitWord ? `${numberText} ${unitWord}` : numberText;
+  text = text.slice(0, number.index) + numberText + text.slice(number.index + number.length);
   const unitAt = amount.unit ? text.lastIndexOf(amount.unit) : -1;
   if (amount.unit && unitWord && unitAt !== -1) {
     text = text.slice(0, unitAt) + unitWord + text.slice(unitAt + amount.unit.length);
   }
-  const number = findNumber(text);
-  const numberText = `${low}${high === undefined ? "" : `${number?.separator ?? "-"}${high}`}`;
-  if (number) {
-    return text.slice(0, number.index) + numberText + text.slice(number.index + number.length);
-  }
-  // Written out ("half a cup", "една глава"): number plus the unit
-  return unitWord ? `${numberText} ${unitWord}` : numberText;
+  return text;
 }
 
 /** Applies a scale and unit system to one ingredient line. */

@@ -66,7 +66,7 @@ import { useUnitSystem } from "@/hooks/use-unit-system";
 import { PortionControl, UnitsControl } from "@/components/portion-control";
 import { TimerTray } from "./timers";
 import { cookTimers, useCookTimers } from "./timer-store";
-import { speak, useVoiceCommands, useVoiceSupported, type VoiceCommand } from "./voice";
+import { speak, stopSpeaking, useVoiceCommands, useVoiceSupported, type VoiceCommand } from "./voice";
 
 type Recipe = NonNullable<FunctionReturnType<typeof api.recipes.get>>;
 
@@ -428,6 +428,16 @@ function CookSession({ recipe }: { recipe: Recipe }) {
   // Each step starts at the top.
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
+  }, [step]);
+
+  // What is being read aloud belongs to the step it was started on. Browsers
+  // can go on reading after the page is gone, hence "pagehide".
+  useEffect(() => {
+    window.addEventListener("pagehide", stopSpeaking);
+    return () => {
+      window.removeEventListener("pagehide", stopSpeaking);
+      stopSpeaking();
+    };
   }, [step]);
 
   useEffect(() => {

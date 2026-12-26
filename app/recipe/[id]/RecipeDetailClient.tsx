@@ -17,6 +17,7 @@ import {
   Trash2,
   Heart,
   Pencil,
+  Printer,
   ShoppingBasket,
   Share2,
   Play,
@@ -47,12 +48,13 @@ import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { RecipePhoto } from "@/components/RecipeCard";
 import { PortionControl, UnitsControl } from "@/components/portion-control";
 import { formatIngredients } from "@/lib/quantities";
-import { peopleFor, peopleLabel, readScale, recipeHref, writeScale } from "@/lib/portions";
+import { peopleFor, peopleLabel, readScale, recipeHref, scaleLabel, writeScale } from "@/lib/portions";
 import { cleanSourceUrl, sourceHost } from "@/lib/source-url";
 import { errorText } from "@/lib/error-text";
 import { CookLink } from "@/components/cook/CookLink";
 import { LoadingOrOffline } from "@/components/offline/NoConnection";
 import { createRepeatGuard } from "@/lib/repeats";
+import { shareOrCopy } from "@/lib/share";
 import { useUnitSystem } from "@/hooks/use-unit-system";
 import { cn, pluralize } from "@/lib/utils";
 import { difficultyLabel, formatMinutes, tagLabel } from "@/lib/labels";
@@ -61,6 +63,8 @@ export type RecipeDetail = NonNullable<FunctionReturnType<typeof api.recipes.get
 
 // Two of these and two icons share one line on the narrowest phones
 const ACTION = "h-11 max-sm:flex-1 max-sm:gap-1.5 max-sm:has-[>svg]:px-2";
+// With a third icon they take a line of their own there
+const HALF_LINE = "max-[379px]:basis-[calc(50%-0.1875rem)]!";
 
 function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetail | null }) {
   const router = useRouter();
@@ -83,6 +87,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
   const isOffline = useIsOffline();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const printAfterMenu = useRef(false);
   const [unitSystem, setUnitSystem] = useUnitSystem();
 
   // The amount lives in the URL (?people=6 or ?scale=2), so it can be shared
@@ -181,36 +186,18 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
 
   const handleShare = async () => {
     const url = `${window.location.origin}${recipeHref(recipe._id, scale, servings)}`;
-    const copyLink = async () => {
-      try {
-        await navigator.clipboard.writeText(url);
-        toast.success("Линкът е копиран");
-      } catch {
-        toast.error("Не успях да копирам линка", { description: "Копирай го от адресната лента." });
-      }
-    };
-    const shareData = {
-      title: `${recipe.title} | Онова за кухнята`,
-      text: recipe.description,
-      url: url,
-    };
-
-    if (navigator.share && navigator.canShare && navigator.canShare(shareData)) {
-      try {
-        await navigator.share(shareData);
-        // Native share sheet opened, no need for feedback
-      } catch (err) {
-        // User cancelled or it failed, fallback to clipboard
-        if ((err as Error).name !== "AbortError") await copyLink();
-      }
-    } else {
-      // Fallback for desktop/unsupported browsers
-      await copyLink();
+    const result = await shareOrCopy(
+      { title: `${recipe.title} | Онова за кухнята`, text: recipe.description, url },
+      url
+    );
+    if (result === "copied") toast.success("Линкът е копиран");
+    if (result === "failed") {
+      toast.error("Не успях да копирам линка", { description: "Копирай го от адресната лента." });
     }
   };
 
   return (
-    <article className="pb-16">
+    <article className="pb-16 print:pb-0">
       <div className="container mx-auto max-w-5xl px-4 pt-6 md:pt-10">
         <button
           onClick={goBack}
@@ -269,7 +256,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
               size="lg"
               variant="outline"
               onClick={handleAddToCart}
-              className={ACTION}
+              className={cn(ACTION, !isOwner && HALF_LINE)}
               aria-label="Добави в списъка за пазаруване"
             >
               <ShoppingBasket />
@@ -280,7 +267,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
               title={recipe.title}
               amount={servings ? { servings: peopleFor(servings, scale) } : { scale }}
               size="lg"
-              className={ACTION}
+              className={cn(ACTION, !isOwner && HALF_LINE)}
             />
             <Button
               size="icon-lg"
@@ -298,6 +285,11 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
               <Share2 />
             </Button>
           )}
+          {!isOwner && (
+            <Button size="icon-lg" variant="ghost" className="size-11" onClick={() => window.print()} aria-label="Принтирай">
+              <Printer />
+            </Button>
+          )}
           {isOwner && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -305,13 +297,25 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent
+                align="end"
+                onCloseAutoFocus={() => {
+                  // Only now are the menu and its scroll lock off the page
+                  if (!printAfterMenu.current) return;
+                  printAfterMenu.current = false;
+                  setTimeout(() => window.print());
+                }}
+              >
                 {recipe.isPublic && (
                   <DropdownMenuItem onSelect={() => void handleShare()}>
                     <Share2 />
                     Сподели
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem onSelect={() => (printAfterMenu.current = true)}>
+                  <Printer />
+                  Принтирай
+                </DropdownMenuItem>
                 <DropdownMenuItem asChild>
                   <Link href={`/create?edit=${recipeId}`}>
                     <Pencil />
@@ -343,7 +347,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
       )}
       {facts.length > 0 && (
         <div className="container mx-auto mt-8 max-w-5xl px-4">
-          <dl className="grid grid-cols-2 gap-y-4 md:grid-cols-4">
+          <dl className="grid grid-cols-2 gap-y-4 md:grid-cols-4 print:grid-cols-4">
             {facts.map((f) => (
               <div key={f.label} className="border-l-2 border-primary/70 pl-4">
                 <dt className="text-sm text-muted-foreground">{f.label}</dt>
@@ -357,7 +361,9 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
       <div className="container mx-auto mt-14 grid max-w-5xl gap-12 px-4 md:grid-cols-[18rem_1fr]">
         <section className="min-w-0 md:sticky md:top-24 md:self-start">
           <h2 className="font-display text-2xl font-bold tracking-tight">Съставки</h2>
-          {servings && <p className="hidden print:block">За {peopleLabel(Math.round(servings * scale))}</p>}
+          {(servings || scale !== 1) && (
+            <p className="hidden first-letter:uppercase print:block">{scaleLabel(scale, servings)}</p>
+          )}
           <div className="mt-3 flex flex-col items-start gap-2 print:hidden">
             <PortionControl servings={servings} scale={scale} onChange={setScale} />
             {servings && scale !== 1 && (
@@ -367,9 +373,9 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
             )}
             {formatted.canConvert && <UnitsControl value={unitSystem} onChange={setUnitSystem} />}
           </div>
-          <ul className="mt-5 flex flex-col gap-3">
+          <ul className="mt-5 flex flex-col gap-3 max-md:print:block max-md:print:columns-2">
             {ingredients.map((line, i) => (
-              <li key={i} className="flex gap-3 leading-snug">
+              <li key={i} className="flex gap-3 leading-snug max-md:print:mb-3">
                 <span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
                 <span className="min-w-0 [overflow-wrap:anywhere]">{line}</span>
               </li>
@@ -390,7 +396,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
                 <span className="font-display text-3xl font-bold leading-none tabular-nums text-primary">
                   {i + 1}
                 </span>
-                <p className="min-w-0 max-w-[60ch] pt-1 text-[1.0625rem] leading-relaxed [overflow-wrap:anywhere]">{step}</p>
+                <p className="min-w-0 max-w-[60ch] pt-1 text-[1.0625rem] leading-relaxed [overflow-wrap:anywhere] print:max-w-none">{step}</p>
               </li>
             ))}
           </ol>
@@ -459,7 +465,7 @@ function ClampedText({ text }: { text: string }) {
   }, [text, expanded]);
 
   return (
-    <div className="mt-5 max-w-[60ch]">
+    <div className="mt-5 max-w-[60ch] print:max-w-none">
       <p
         ref={ref}
         className={cn(
