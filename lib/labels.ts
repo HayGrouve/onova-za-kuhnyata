@@ -11,6 +11,8 @@ export const DIFFICULTY_LABELS = {
 
 export type Difficulty = keyof typeof DIFFICULTY_LABELS;
 export const DIFFICULTIES = Object.keys(DIFFICULTY_LABELS) as Difficulty[];
+/** Stands for no difficulty in a select, whose items can't have an empty value. Never saved. */
+export const NO_DIFFICULTY = "none";
 
 export const TAG_LABELS: Record<(typeof PREDEFINED_TAGS)[number], string> = {
   Breakfast: "Закуска",

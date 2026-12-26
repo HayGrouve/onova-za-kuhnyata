@@ -130,9 +130,12 @@ export type SessionState = {
   text: string;
   textContextUrl: string | null;
   editor: Editor | null;
+  /** Unfinished drafts set aside when another link was shared in. */
+  waiting: Editor[];
 };
 
-export function saveSession(state: SessionState) {
+/** False when it couldn't be stored. */
+export function saveSession(state: SessionState): boolean {
   try {
     const editor = state.editor && {
       ...state.editor,
@@ -140,8 +143,10 @@ export function saveSession(state: SessionState) {
       image: state.editor.image.kind === "file" ? { kind: "none" as const } : state.editor.image,
     };
     sessionStorage.setItem(SESSION_KEY, JSON.stringify({ ...state, editor }));
+    return true;
   } catch {
     // Storage full or unavailable: persistence is best effort
+    return false;
   }
 }
 
@@ -150,14 +155,17 @@ export function loadSession(): SessionState | null {
     const raw = sessionStorage.getItem(SESSION_KEY);
     if (!raw) return null;
     const state = JSON.parse(raw) as SessionState;
-    if (state.editor) {
+    // Sessions stored before this existed
+    state.waiting ??= [];
+    for (const editor of [state.editor, ...state.waiting]) {
+      if (!editor) continue;
       // Row ids come from a module counter that restarted with the page
       const fresh = (rows: Row[]) => rows.map((r) => newRow(r.value));
-      state.editor.form.ingredients = fresh(state.editor.form.ingredients);
-      state.editor.form.steps = fresh(state.editor.form.steps);
+      editor.form.ingredients = fresh(editor.form.ingredients);
+      editor.form.steps = fresh(editor.form.steps);
       // Drafts stored before these existed
-      state.editor.form.servings ??= "";
-      state.editor.draftId ??= newDraftId();
+      editor.form.servings ??= "";
+      editor.draftId ??= newDraftId();
     }
     return state;
   } catch {
