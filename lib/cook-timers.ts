@@ -95,7 +95,7 @@ export function finishDue(timers: CookTimer[], now: number) {
   const due = timers.filter((t) => t.status === "running" && t.endsAt <= now);
   if (due.length === 0) return { timers, due };
   return {
-    timers: timers.map((t): CookTimer => 
+    timers: timers.map((t): CookTimer =>
       due.includes(t) ? { ...t, status: "done", remainingMs: 0, ringUntil: ringUntil(t, now) } : t
     ),
     due,

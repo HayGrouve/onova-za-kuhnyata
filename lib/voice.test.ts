@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countFailures, parseCommand, recognitionLang } from "../components/cook/voice";
+import { countAborts, countFailures, parseCommand, recognitionLang } from "../components/cook/voice";
 
 describe("cook mode voice commands", () => {
   it("understands Bulgarian", () => {
@@ -44,5 +44,10 @@ describe("voice control that keeps failing", () => {
     expect(after("network", "aborted", "network")).toBe(2);
     // Silence was listened to, so the connection is fine again
     expect(after("network", "no-speech", "network")).toBe(1);
+  });
+
+  it("counts interruptions apart, as long as nothing else happens", () => {
+    expect(["aborted", "aborted", "aborted"].reduce(countAborts, 0)).toBe(3);
+    expect(["aborted", "no-speech", "aborted"].reduce(countAborts, 0)).toBe(1);
   });
 });

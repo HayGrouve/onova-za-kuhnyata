@@ -70,15 +70,20 @@ export function recognitionLang(languages: readonly string[], fallback: string) 
 
 /**
  * How many sessions in a row have failed, after one more error. Hearing only
- * silence means that listening works; "aborted" says nothing either way.
+ * silence means that listening works; "aborted" says nothing either way, so
+ * those are counted apart.
  */
 export function countFailures(failures: number, error: string) {
   if (error === "no-speech") return 0;
   return error === "aborted" ? failures : failures + 1;
 }
 
+/** Sessions in a row cut off by the browser: normal now and then, not without end. */
+export const countAborts = (aborts: number, error: string) => (error === "aborted" ? aborts + 1 : 0);
+
 /** Then it won't get better by trying again. */
 const MAX_FAILURES = 4;
+const MAX_ABORTS = 20;
 
 const noopSubscribe = () => () => undefined;
 
@@ -115,6 +120,7 @@ export function useVoiceCommands(
     let active = true;
     let restartTimer: number | undefined;
     let failures = 0;
+    let aborts = 0;
     let hadError = false;
     const recognition = new Ctor();
     recognition.continuous = true;
@@ -122,7 +128,7 @@ export function useVoiceCommands(
     recognition.lang = recognitionLang(navigator.languages ?? [], navigator.language);
 
     recognition.onresult = (event) => {
-      failures = 0;
+      failures = aborts = 0;
       if (window.speechSynthesis?.speaking) return;
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
@@ -145,16 +151,17 @@ export function useVoiceCommands(
         // Anything else may pass: onend restarts, but not for ever
         hadError = true;
         failures = countFailures(failures, event.error);
-        if (failures < MAX_FAILURES) return;
+        aborts = countAborts(aborts, event.error);
+        if (failures < MAX_FAILURES && aborts < MAX_ABORTS) return;
         active = false;
-        fatalRef.current(
-          event.error === "network" ? "Гласовото управление спря: няма връзка" : "Гласовото управление не тръгна"
-        );
+        if (event.error === "network") fatalRef.current("Гласовото управление спря: няма връзка");
+        else if (event.error === "aborted") fatalRef.current("Гласовото управление спря");
+        else fatalRef.current("Гласовото управление не тръгна");
       }
     };
     recognition.onend = () => {
       if (!active) return;
-      if (!hadError) failures = 0;
+      if (!hadError) failures = aborts = 0;
       restartTimer = window.setTimeout(() => {
         hadError = false;
         try {
@@ -163,7 +170,7 @@ export function useVoiceCommands(
           // already started
         }
         // A short drop in the connection gets a few seconds to pass
-      }, 300 + failures * 1000);
+      }, 300 + failures * 1000 + aborts * 100);
     };
 
     try {

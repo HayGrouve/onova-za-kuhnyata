@@ -8,6 +8,8 @@ let beeps: OscillatorNode[] = [];
 let wanted = false;
 /** This tab has rung, or asked to, and waits for the next time. */
 let resting = false;
+/** Ends the wait after a ring of this tab. */
+let endRest: (() => void) | null = null;
 
 const isAudible = () => audioContext?.state === "running";
 
@@ -50,7 +52,11 @@ async function ringOnce() {
   if (!wanted) return;
   void beep();
   navigator.vibrate?.([300, 150, 300, 150, 300]);
-  await new Promise((resolve) => setTimeout(resolve, RING_EVERY_MS));
+  await new Promise<void>((resolve) => {
+    endRest = resolve;
+    setTimeout(resolve, RING_EVERY_MS);
+  });
+  endRest = null;
 }
 
 /**
@@ -70,7 +76,10 @@ export async function soundAlarm() {
   resting = true;
   try {
     if (navigator.locks) {
-      await navigator.locks.request("cookTimersAlarm", { ifAvailable: true }, (lock) => (lock ? ringOnce() : undefined));
+      await navigator.locks
+        .request("cookTimersAlarm", { ifAvailable: true }, (lock) => (lock ? ringOnce() : undefined))
+        // Two tabs ringing are better than none
+        .catch(ringOnce);
     } else {
       await ringOnce();
     }
@@ -85,7 +94,11 @@ export function silenceAlarm() {
   wanted = false;
   beeps.forEach((osc) => osc.stop());
   beeps = [];
+  // Only after a ring of our own: browsers complain about a tab nobody touched
+  if (!endRest) return;
   navigator.vibrate?.(0);
+  // The next timer may be due right away
+  endRest();
 }
 
 // A finger counts as a touch when it's lifted, a mouse when it's pressed
