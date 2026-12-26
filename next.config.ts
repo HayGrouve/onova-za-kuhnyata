@@ -38,8 +38,7 @@ const nextConfig: NextConfig = {
     // 828 is also asked for by lib/og-photo.ts.
     deviceSizes: [640, 828, 1200, 1920],
     imageSizes: [128, 256, 384],
-    // 31 days. A photo's address never gets another photo; an image in public/
-    // does if it's replaced, so rename it then.
+    // 31 days: a recipe photo's address never gets another photo
     minimumCacheTTL: 2678400,
     remotePatterns: [
       {

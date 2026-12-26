@@ -58,6 +58,8 @@ export default function AboutPage() {
             fill
             sizes="(max-width: 768px) 100vw, 448px"
             className="object-cover"
+            // 24 KB as it is: not worth the optimizer's quota, which can run out
+            unoptimized
           />
         </div>
       </div>
