@@ -183,6 +183,8 @@ function tidy(line: string) {
     .replace(/\s+/g, " ")
     .trim()
     .replace(NUMBER_WORD, (word) => NUMBER_WORDS[word.toLowerCase()])
+    // "1 000 г"
+    .replace(/(?<![\p{L}\d.,/]|\d )(\d{1,3}) (000)(?! ?\d)/gu, "$1$2")
     .replace(SIZE, (words) => {
       size = words.trim().toLowerCase();
       return "";
@@ -227,6 +229,8 @@ function readQuantity(raw: string): Reading | null | "unclear" {
   if (free.length !== 1) return "unclear";
   // "2 х 400 г": the parser doesn't see the second number, glued to the "х"
   if (/\d\s*[xх×]\s*\d/iu.test(line)) return "unclear";
+  // "1 400 г кисело мляко" may well be one pot of 400 g
+  if (placed.some(({ amount: a }) => !a.fixed && /(?<!\d)\d{1,2} \d{3}(?!\d)/.test(a.text))) return "unclear";
   const { amount, index } = free[0];
 
   let unit = "count";
@@ -320,7 +324,8 @@ function sumWithoutSize(readings: Reading[]) {
   const usable = many && plural.length ? plural : readings;
   const base = usable.reduce((best, r) => (r.line.length < best.line.length ? r : best));
   const text = withAmount(base, low, high);
-  if (!many || !bare(base) || base.high > 1 || base.index > 0) return text;
+  if (!many || !bare(base) || base.index > 0) return text;
+  if (base.high > 1) return withPacks(text) ?? text;
   // Only "1 домат" to go on: work the form out
   return counted(text);
 }
@@ -333,12 +338,17 @@ const PACKS = new Map(
   })
 );
 
+/** "3 кофичка сметана" -> "3 кофички сметана"; null when it doesn't start with a pack. */
+function withPacks(text: string) {
+  const [start, number, word = ""] = text.match(/^(\S+\s+)(\p{L}+)/u) ?? [""];
+  const packs = PACKS.get(word.toLowerCase());
+  return packs ? number + packs + text.slice(start.length) : null;
+}
+
 /** "2 домат" -> "2 домата", for a name written for one. */
 function counted(text: string) {
-  const [, count, pack = "", product] = text.match(/^(\S+)\s+(\p{L}+)(.*)$/u) ?? [];
-  const packs = PACKS.get(pack.toLowerCase());
-  // "2 кофички сметана", not "2 бр. кофичка сметана"
-  if (packs) return `${count} ${packs}${product}`;
+  const packed = withPacks(text);
+  if (packed) return packed;
   const [, number, name, rest] = text.match(/^(\S+)\s+([\p{L} -]+?)(\s*(?:[,(].*)?)$/u) ?? [];
   if (!name) return text;
   if (!isCyrillic(name)) return /s$/i.test(name) ? text : `${number} ${name}s${rest}`;
@@ -356,7 +366,8 @@ export function scaleLine(line: string, amounts: Amount[], scale: number): strin
   const [before, after] = [readQuantity(line), readQuantity(text)];
   if (!before || !after || before === "unclear" || after === "unclear") return text;
   // "1 голям домат" for one is "3 големи домата" for three
-  if (before.amount.unit || before.high > 1 || after.high <= 1) return text;
+  if (before.amount.unit || after.high <= 1) return text;
+  if (before.high > 1) return withPacks(text) ?? text;
   // The recipe's own forms ("2 червени лука") are in the line already
   const name = (r: Reading) => r.line.slice(r.index + r.amount.text.length);
   const plain = after.index === 0 && name(after) === name(before);

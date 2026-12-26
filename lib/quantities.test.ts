@@ -225,6 +225,9 @@ describe("thousands written with a space", () => {
     ["1 200 - 1 500 г картофи", 2, "2,4 - 3 кг картофи"],
     ["10 000 г картофи", 2, "20 кг картофи"],
     ["1 500 g canned tomatoes", 2, "3 kg canned tomatoes"],
+    ["500 - 1 500 г картофи", 2, "1 - 3 кг картофи"],
+    ["2 200 - 2 800 г картофи", 2, "4,4 - 5,6 кг картофи"],
+    ["2 500 г брашно", 2, "5 кг брашно"],
     // Not thousands
     ["1 1/2 ч.ч. брашно", 2, "3 ч.ч. брашно"],
     ["1 0000 г", 2, "2 0000 г"],
@@ -235,6 +238,37 @@ describe("thousands written with a space", () => {
     ["2 500 г големи пакета брашно", 2, "4 500 г големи пакета брашно"],
   ])("%s × %s", (line, scale, expected) => {
     expect(at(line, scale)).toBe(expected);
+  });
+
+  // A count and a size, or 2,2 kg? Nobody knows, so the text around it stays
+  test.each([
+    ["2 125 г топки моцарела", "4 250 г топки моцарела"],
+    ["2 200 г сметана", "4 400 г сметана"],
+    ["2 150 г купички маскарпоне", "4 300 г купички маскарпоне"],
+    ["12 150 г кюфтета", "24 300 г кюфтета"],
+  ])("%s isn't read as thousands", (line, expected) => {
+    expect(parseAmounts(line)).toHaveLength(2);
+    expect(at(line, 2)).toBe(expected);
+  });
+
+  test("a stored count before a size is still a count", () => {
+    const twice = (line: string, amounts: Amount[] | null) =>
+      renderLine(line, amounts!, { scale: 2, system: "original" });
+    const chops = "4 150 г пържоли";
+    const marked: Amount[] = [{ text: chops, value: 4, unit: "пържоли", one: "пържола", other: "пържоли", split: "whole" }];
+    expect(twice(chops, marked)).toBe("8 150 г пържоли");
+    expect(sanitizeAmounts(chops, marked)).toEqual(marked);
+    const bags = "1 500 г торби лед";
+    const bag: Amount[] = [{ text: "1 500 г торби", value: 1, unit: "торби", split: "whole" }];
+    expect(twice(bags, bag)).toBe("2 500 г торби лед");
+    expect(sanitizeAmounts(bags, bag)).toEqual(bag);
+    // Neither one nor 1500
+    expect(sanitizeAmounts(bags, [{ ...bag[0], value: 500 }])).toBeNull();
+  });
+
+  test("a stored percentage isn't scaled", () => {
+    const amounts: Amount[] = [{ text: "3 %", value: 3 }];
+    expect(renderLine("мляко 3 %", amounts, { scale: 2, system: "original" })).toBe("мляко 3 %");
   });
 
   test("the AI may read either", () => {
