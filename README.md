@@ -53,6 +53,25 @@ Every Gemini call counts against three limits in `convex/rateLimit.ts`:
 - `public/sw.js` keeps one page, `/shopping-list`, which has no personal data in its HTML, and the files it needs. It never touches Clerk, Convex or any other page's content. It is registered only in production builds, with the build in its address, so every deployment replaces it.
 - Signing out or switching accounts erases the saved list from the device.
 
+## Unsaved recipes
+
+- What is typed in a new recipe or an edit is kept in `localStorage` for 7 days after the last change (`lib/recipe-drafts.ts`, `hooks/use-recipe-draft.ts`) and is back in the form the next time, with a line that says so and a way to start over. If the recipe was saved again meanwhile, it asks first.
+- Photos aren't kept, they are too big for `localStorage`; the line says to add the photo again. When the storage is full or blocked, nothing is kept and the form works as before.
+- A draft belongs to the person who wrote it. Saving, discarding, signing out, switching accounts and "Изтрий данните" erase it. So does a session that ends by itself, once a page opens signed out.
+- A save whose answer got lost leaves the draft, and the line says that the recipe may be there. Sending it again unchanged, with the same photo, finds the saved recipe; changed, or with another photo, it becomes a recipe of its own. `create` never writes over a recipe (`savedBefore` in `convex/recipes.ts`, `lib/draft-id.ts`). An import under review says the same; it is kept only until its tab is closed.
+- Two tabs don't share a draft: the one that has it open holds a lock (`navigator.locks`).
+
+## Reading many recipes
+
+- A Convex function has a limit on how much it reads, and a recipe can be long. The search by products and the meal plan choose from the caller's own recipes and a fair share of everybody's public ones (`recipesToChooseFrom` in `convex/feed.ts`). Long recipes are marked `isLarge` and are read separately.
+- New and edited recipes get the mark by themselves. For the ones from before it, run `npx convex run recipes:markLargeRecipes` once (`--prod` for production). It goes in small steps, can be run again at any time, and logs "done". Everything works before it too, only the choice can be smaller.
+- Search results and favourites read whole recipes, so their pages are shorter than the feed's (`FULL_RECIPES_PAGE` in `convex/recipes.ts`), and `components/RecipeFeed.tsx` asks for the next one by itself.
+- After a problem, the app can be rolled back alone. Functions can go back too, but not to a schema without `recipes.isLarge` once a recipe has the mark: Convex refuses to deploy it. Keep that field in what you deploy.
+- A big account's export comes in parts: `exportMyData` says what is left and `lib/export-data.ts` asks `exportMyDataPage` for it.
+- An app version can meet older or newer functions, because Vercel and Convex deploy separately. The app may use something new only after an answer shows that it is there.
+
+## Without a connection
+
 Everything else needs a connection. Convex keeps a change made offline in memory without a word, so writes go through `useOnlineMutation` and `useOnlineAction` (`hooks/use-online.ts`), which refuse with "Няма връзка" instead, and pages say it with `OfflineNotice`.
 
 A lost connection doesn't sign anybody out. Clerk has no token to give offline, and Convex would take that for a sign-out until the next reload, so `lib/session-token.ts` waits and tries again for as long as Clerk has the session. That's why the provider is `ConvexProviderWithAuth` and not `ConvexProviderWithClerk`.
