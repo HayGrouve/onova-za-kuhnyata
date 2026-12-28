@@ -213,17 +213,24 @@ export type Viewer = {
 };
 
 /**
+ * Whether the person who kept something on this device is gone: they signed
+ * out, here or on onovaza.com, or someone else is here now. Offline, Clerk can
+ * wrongly report nobody, so then only the cookie counts.
+ */
+export function hasLeft(owner: string, viewer: Viewer): boolean {
+  if (viewer.userId) return viewer.userId !== owner;
+  return viewer.session === null || (viewer.userId === null && viewer.isOnline);
+}
+
+/**
  * What to do with the list saved on this device: "show" it, "hide" it while it
- * isn't clear whose turn it is, or "clear" it because someone else is here now
- * or the owner signed out. Offline, Clerk can wrongly report nobody, so then
- * only the cookie counts.
+ * isn't clear whose turn it is, or "clear" it because its owner has left.
  */
 export function savedListFor({ saved, waiting }: OfflineState, viewer: Viewer): "show" | "hide" | "clear" {
   const owner = saved?.userId ?? waiting?.userId;
   if (!owner) return "hide";
   if (waiting && saved && waiting.userId !== saved.userId) return "clear";
-  if (viewer.userId) return viewer.userId === owner ? "show" : "clear";
-  if (viewer.session === null) return "clear"; // signed out, here or on onovaza.com
-  if (viewer.userId === null && viewer.isOnline) return "clear";
+  if (hasLeft(owner, viewer)) return "clear";
+  if (viewer.userId) return "show";
   return saved && viewer.session === saved.session ? "show" : "hide";
 }
