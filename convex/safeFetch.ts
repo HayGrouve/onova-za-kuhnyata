@@ -9,7 +9,7 @@ import http from "node:http";
 import https from "node:https";
 import zlib from "node:zlib";
 import type { LookupFunction } from "node:net";
-import type { Readable } from "node:stream";
+import { pipeline, type Readable, type Transform } from "node:stream";
 import { isReservedAddress, parsePublicUrl } from "./publicUrl";
 
 const MAX_REDIRECTS = 5;
@@ -57,25 +57,23 @@ function get(url: URL, accept: string, signal: AbortSignal) {
   });
 }
 
+const DECODERS = new Map<string, () => Transform>([
+  ["gzip", zlib.createGunzip],
+  ["x-gzip", zlib.createGunzip],
+  ["br", zlib.createBrotliDecompress],
+  ["deflate", zlib.createInflate],
+]);
+
 /** Reads (and decompresses) a body, stopping as soon as it passes maxBytes. */
-async function readBody(response: http.IncomingMessage, maxBytes: number) {
-  const encoding = String(response.headers["content-encoding"] ?? "").toLowerCase();
-  const body: Readable =
-    encoding === "gzip" || encoding === "x-gzip"
-      ? response.pipe(zlib.createGunzip())
-      : encoding === "br"
-        ? response.pipe(zlib.createBrotliDecompress())
-        : encoding === "deflate"
-          ? response.pipe(zlib.createInflate())
-          : response;
+export async function readBody(response: Readable, encoding: string, maxBytes: number) {
+  const decoder = DECODERS.get(encoding.trim().toLowerCase())?.();
+  // One stream out of the two: when either fails, so does the reading
+  const body = decoder ? pipeline(response, decoder, () => {}) : response;
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of body) {
     total += chunk.length;
-    if (total > maxBytes) {
-      response.destroy();
-      throw new ConvexError("Страницата е твърде голяма.");
-    }
+    if (total > maxBytes) throw new ConvexError("Страницата е твърде голяма.");
     chunks.push(chunk);
   }
   const buffer = Buffer.concat(chunks);
@@ -93,29 +91,30 @@ export const fetchPublic = internalAction({
       let target = parsePublicUrl(args.url);
       for (let hop = 0; ; hop++) {
         const response = await get(target, args.accept, controller.signal);
-        const status = response.statusCode ?? 0;
-        const location = response.headers.location;
-        if (status >= 300 && status < 400 && location) {
-          response.resume(); // discard the redirect body
-          if (hop >= MAX_REDIRECTS) throw new ConvexError("Линкът пренасочва твърде много пъти.");
-          target = parsePublicUrl(new URL(location, target).toString());
-          continue;
+        try {
+          const status = response.statusCode ?? 0;
+          const location = response.headers.location;
+          if (status >= 300 && status < 400 && location) {
+            if (hop >= MAX_REDIRECTS) throw new ConvexError("Линкът пренасочва твърде много пъти.");
+            target = parsePublicUrl(new URL(location, target).toString());
+            continue;
+          }
+          if (status < 200 || status >= 300) {
+            throw new ConvexError(
+              `Сайтът отказа (HTTP ${status}). Копирай текста на рецептата и го постави.`
+            );
+          }
+          if (Number(response.headers["content-length"] ?? 0) > args.maxBytes) {
+            throw new ConvexError("Страницата е твърде голяма.");
+          }
+          return {
+            bytes: await readBody(response, response.headers["content-encoding"] ?? "", args.maxBytes),
+            contentType: String(response.headers["content-type"] ?? ""),
+            url: target.toString(),
+          };
+        } finally {
+          response.destroy(); // the rest of it, if any, isn't needed
         }
-        if (status < 200 || status >= 300) {
-          response.resume();
-          throw new ConvexError(
-            `Сайтът отказа (HTTP ${status}). Копирай текста на рецептата и го постави.`
-          );
-        }
-        if (Number(response.headers["content-length"] ?? 0) > args.maxBytes) {
-          response.destroy();
-          throw new ConvexError("Страницата е твърде голяма.");
-        }
-        return {
-          bytes: await readBody(response, args.maxBytes),
-          contentType: String(response.headers["content-type"] ?? ""),
-          url: target.toString(),
-        };
       }
     } catch (error) {
       if (error instanceof ConvexError) throw error;

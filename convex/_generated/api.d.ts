@@ -25,6 +25,8 @@ import type * as lib_auth from "../lib/auth.js";
 import type * as lib_clerkWebhook from "../lib/clerkWebhook.js";
 import type * as lib_names from "../lib/names.js";
 import type * as mealPlans from "../mealPlans.js";
+import type * as pageCharset from "../pageCharset.js";
+import type * as pageHtml from "../pageHtml.js";
 import type * as publicUrl from "../publicUrl.js";
 import type * as rateLimit from "../rateLimit.js";
 import type * as recipes from "../recipes.js";
@@ -59,6 +61,8 @@ declare const fullApi: ApiFromModules<{
   "lib/clerkWebhook": typeof lib_clerkWebhook;
   "lib/names": typeof lib_names;
   mealPlans: typeof mealPlans;
+  pageCharset: typeof pageCharset;
+  pageHtml: typeof pageHtml;
   publicUrl: typeof publicUrl;
   rateLimit: typeof rateLimit;
   recipes: typeof recipes;

@@ -35,7 +35,11 @@ export type ImportResult = {
   draft: RecipeDraft;
   /** The photo that was read (photo imports only). */
   sourcePhoto?: { storageId: Id<"_storage">; previewUrl: string };
-  /** Page the user was trying to import when they fell back to pasting text. */
+  /**
+   * The link as it was given: the draft's own `sourceUrl` is where it led, so a
+   * short link shared again finds its draft by this. For pasted text, the page
+   * the user was trying to import.
+   */
   contextUrl?: string;
 };
 
@@ -45,6 +49,8 @@ export type Editor = {
   image: ImageState;
   /** Sent with every save of this draft; see lib/draft-id.ts. */
   draftId: string;
+  /** Saving it was tried and no answer came, so the recipe may be there */
+  isSent?: boolean;
 };
 
 export function toEditor(result: ImportResult): Editor {

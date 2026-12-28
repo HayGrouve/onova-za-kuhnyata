@@ -1,4 +1,6 @@
-import { ingredientParts, phraseMatches } from "../lib/bg-words";
+import { ingredientParts, partsMatch } from "../lib/bg-words";
+
+type Lines = { ingredients: string[]; ingredientKeys?: string[][] };
 
 /**
  * Matching the products someone has against ingredient lines.
@@ -8,13 +10,34 @@ import { ingredientParts, phraseMatches } from "../lib/bg-words";
  * forms, so "домати" matches "2 домата". Recipes can also carry AI-generated
  * canonical keys per ingredient line (e.g. "200g spaghetti" -> ["spaghetti",
  * "pasta"]) so broader terms like "pasta" still find the recipe.
+ *
+ * Reading a phrase is the slow part, so a matcher reads each one once. Use one
+ * per search.
  */
-export function pantryTermMatches(
-  term: string,
-  ingredientLine: string,
-  keys: string[] = []
-): boolean {
-  return [ingredientLine, ...keys].some((candidate) => phraseMatches(term, candidate));
+export function pantryMatcher() {
+  const read = new Map<string, string[][]>();
+  const partsOf = (phrase: string) => {
+    let parts = read.get(phrase);
+    if (!parts) read.set(phrase, (parts = ingredientParts(phrase)));
+    return parts;
+  };
+  return {
+    /** For each line of the recipe, whether one of the products is in it */
+    linesWith({ ingredients, ingredientKeys }: Lines, products: string[]): boolean[] {
+      const wanted = products.map(partsOf);
+      return ingredients.map((line, i) =>
+        [line, ...(ingredientKeys?.[i] ?? [])].some((candidate) => {
+          const parts = partsOf(candidate);
+          return wanted.some((product) => partsMatch(product, parts));
+        })
+      );
+    },
+  };
+}
+
+/** Whether one ingredient line, or one of its keys, has the product. */
+export function pantryTermMatches(term: string, line: string, keys?: string[]): boolean {
+  return pantryMatcher().linesWith({ ingredients: [line], ingredientKeys: keys && [keys] }, [term])[0];
 }
 
 /**

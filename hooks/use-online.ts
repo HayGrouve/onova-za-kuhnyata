@@ -44,7 +44,15 @@ export function useIsOffline() {
 }
 
 /** A ConvexError, so it's shown in its own words wherever the server's refusals are. */
-class NoConnectionError extends ConvexError<string> {}
+class NoConnectionError extends ConvexError<string> {
+  constructor(
+    message: string,
+    /** The call went out before the connection dropped, so only its answer may be missing */
+    readonly wasSent: boolean
+  ) {
+    super(message);
+  }
+}
 
 /** To the console, unless it was only the connection: that is no fault, and it is said on screen. */
 export function logFailure(what: string, error: unknown) {
@@ -53,6 +61,13 @@ export function logFailure(what: string, error: unknown) {
 
 const OFFLINE = "Няма връзка. Опитай пак, когато имаш интернет.";
 const LOST = "Връзката прекъсна. Щом се върне, ще довърша.";
+
+/**
+ * Whether a call that failed like this may have worked all the same: the answer
+ * got lost on the way. A refusal from the server is an answer.
+ */
+export const mayHaveWorked = (error: unknown) =>
+  error instanceof NoConnectionError ? error.wasSent : !(error instanceof ConvexError);
 
 /** For what can't even start without a connection, e.g. a dialog that ends in a write. */
 export function sayOffline() {
@@ -81,13 +96,13 @@ function watchConnection(convex: ConvexReactClient, onDown: () => void) {
 
 /** Resolves as soon as there's a connection; rejects at once without a network, or after a while. */
 async function connected(convex: ConvexReactClient) {
-  if (!navigator.onLine) throw new NoConnectionError(OFFLINE);
+  if (!navigator.onLine) throw new NoConnectionError(OFFLINE, false);
   if (convex.connectionState().isWebSocketConnected) return;
   await new Promise<void>((resolve, reject) => {
     const stop = convex.subscribeToConnectionState(({ isWebSocketConnected }) => {
       if (isWebSocketConnected) finish(resolve);
     });
-    const timer = setTimeout(() => finish(() => reject(new NoConnectionError(OFFLINE))), CONNECTING_MS);
+    const timer = setTimeout(() => finish(() => reject(new NoConnectionError(OFFLINE, false))), CONNECTING_MS);
     const finish = (then: () => void) => {
       clearTimeout(timer);
       stop();
@@ -117,8 +132,8 @@ export function useOnline() {
       return await new Promise<T>((resolve, reject) => {
         const stop = watchConnection(convex, () => {
           stop();
-          if (whenLost === "repeat") return reject(new NoConnectionError(OFFLINE));
-          reject(new NoConnectionError(LOST));
+          if (whenLost === "repeat") return reject(new NoConnectionError(OFFLINE, true));
+          reject(new NoConnectionError(LOST, true));
           answer.then(
             () => toast.success("Връзката се върна и промяната е запазена"),
             (error) => toast.error("Промяната не мина", { description: errorText(error) })

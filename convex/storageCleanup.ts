@@ -20,10 +20,10 @@ export const deleteOrphanUploads = internalMutation({
       // Recipes reference photos by id string. If any id isn't a current-format
       // storage id, the by_storageId lookups below can't be trusted to find its
       // file, so delete nothing rather than risk removing a live photo.
-      // Small batches: a maximum-size recipe is ~250 KB.
+      // Small batches: a recipe can be 1 MiB.
       const recipes = await ctx.db
         .query("recipes")
-        .paginate({ numItems: 20, cursor: cursor ?? null });
+        .paginate({ numItems: 10, cursor: cursor ?? null });
       for (const recipe of recipes.page) {
         if (recipe.storageId && !ctx.db.system.normalizeId("_storage", recipe.storageId)) {
           console.error(`Skipping upload cleanup: recipe ${recipe._id} has an unrecognised storageId`);

@@ -5,15 +5,30 @@ import { Doc, Id } from "./_generated/dataModel";
 import { PREDEFINED_TAGS, RECIPE_LIMITS } from "../lib/constants";
 import { tagLabel } from "../lib/labels";
 import { internal } from "./_generated/api";
+import { draftOf } from "../lib/draft-id";
 import { cleanSourceUrl } from "../lib/source-url";
-import { pantryTermMatches, splitUnmatchedTerms } from "./ingredientMatch";
+import { pantryMatcher, splitUnmatchedTerms } from "./ingredientMatch";
 import { canReadRecipe } from "./access";
 import { NEW_RECIPES_QUOTA, TAGGING_QUOTA, takeQuota, UPLOADS_QUOTA } from "./rateLimit";
-import { FEED_MAX_ROWS_READ, ownRecipes, readableRecipes, takeWithinBudget } from "./feed";
+import {
+  FEED_MAX_ROWS_READ,
+  ownRecipes,
+  PAGE_MAX_BYTES_READ,
+  readableRecipes,
+  recipesToChooseFrom,
+  sizeMark,
+  takeWithinBudget,
+} from "./feed";
 import { getUserId, requireUserId } from "./lib/auth";
 
-// Own private matches that lead the first page of a signed-in search
-const OWN_PRIVATE_SEARCH_LIMIT = 20;
+// Search results and favourites come in pages of so many recipes, and a recipe can
+// be 1 MiB: together with the private matches below that is 14.5 of the 16 MiB a
+// query may read. The app asks for the next page by itself until it has enough.
+const FULL_RECIPES_PAGE = 12;
+
+// Own private matches that lead the first page of a signed-in search. When there
+// are more, they come first, on pages of their own (`list`).
+const OWN_PRIVATE_SEARCH = { maxRows: 50, maxBytes: 1.5 * 1024 * 1024 };
 
 type RecipeInput = {
   title: string;
@@ -191,8 +206,8 @@ export const refreshAuthorName = internalMutation({
     const page = await ctx.db
       .query("recipes")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
-      // Small batches: a maximum-size recipe is ~250 KB
-      .paginate({ numItems: 20, cursor: cursor ?? null });
+      // Small batches: a recipe can be 1 MiB
+      .paginate({ numItems: 10, cursor: cursor ?? null });
     for (const recipe of page.page) {
       const patch = authorNamePatch(recipe, name);
       if (patch) await ctx.db.patch(recipe._id, patch);
@@ -205,6 +220,33 @@ export const refreshAuthorName = internalMutation({
       });
     }
     return null;
+  },
+});
+
+/**
+ * One-off, after the deploy that added `isLarge`: marks the recipes saved
+ * before it, a batch at a time.
+ *   npx convex run recipes:markLargeRecipes
+ * Safe to run again, or to stop halfway: it only writes marks that are wrong.
+ * To go on from where a run stopped, pass the last cursor it logged.
+ */
+export const markLargeRecipes = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())), checked: v.optional(v.number()), changed: v.optional(v.number()) },
+  returns: v.object({ checked: v.number(), changed: v.number(), next: v.union(v.string(), v.null()) }),
+  handler: async (ctx, { cursor, checked = 0, changed = 0 }) => {
+    const { page, isDone, continueCursor } = await ctx.db
+      .query("recipes")
+      .paginate({ numItems: 200, cursor: cursor ?? null, maximumBytesRead: 2 * 1024 * 1024 });
+    const wrong = page.filter((recipe) => recipe.isLarge !== sizeMark(recipe));
+    for (const recipe of wrong) await ctx.db.patch(recipe._id, { isLarge: sizeMark(recipe) });
+    changed += wrong.length;
+    const soFar = { checked: checked + page.length, changed };
+    const next = isDone ? null : continueCursor;
+    console.log(`markLargeRecipes: checked ${soFar.checked}, changed ${changed}, ${next ? `next ${next}` : "done"}`);
+    // Slowly, so that nobody's save has to wait
+    const wait = wrong.length > 0 ? 2000 : 0;
+    if (next) await ctx.scheduler.runAfter(wait, internal.recipes.markLargeRecipes, { cursor: next, ...soFar });
+    return { ...soFar, next };
   },
 });
 
@@ -233,24 +275,6 @@ export const generateUploadUrl = mutation({
   },
 });
 
-/** The caller's recipe saved from this form or import draft, if it already was. */
-async function findDraft(ctx: QueryCtx, userId: string, draftId: string | undefined) {
-  if (!draftId) return null;
-  return await ctx.db
-    .query("recipes")
-    .withIndex("by_userId_draftId", (q) => q.eq("userId", userId).eq("draftId", draftId))
-    .first();
-}
-
-/** `findDraft` for the import action, which copies a photo before it saves. */
-export const savedDraft = internalQuery({
-  args: { userId: v.string(), draftId: v.string() },
-  handler: async (ctx, { userId, draftId }) => {
-    const recipe = await findDraft(ctx, userId, draftId);
-    return recipe && { storageId: recipe.storageId };
-  },
-});
-
 const recipeFields = {
   title: v.string(),
   description: v.string(),
@@ -268,13 +292,84 @@ const recipeFields = {
   sourceUrl: v.optional(v.union(v.string(), v.null())),
 };
 
+type RecipeWords = RecipeInput & { isPublic?: boolean };
+
+/** Everything in a recipe but its photo, to tell whether two are the same. */
+const wordsOf = (recipe: RecipeWords) =>
+  JSON.stringify([
+    recipe.title,
+    recipe.description,
+    recipe.ingredients,
+    recipe.steps,
+    [...(recipe.tags ?? [])].sort(),
+    recipe.isPublic ?? false,
+    ...[recipe.cookingTime, recipe.difficulty, recipe.calories, recipe.servings, recipe.sourceUrl].map((value) => value ?? null),
+  ]);
+
+/**
+ * Whether the recipe has this photo already. It may have been uploaded again, so
+ * what is in the files counts. None at all is fine too: drafts don't keep photos.
+ */
+async function hasPhoto(ctx: QueryCtx, recipe: Doc<"recipes">, storageId: string) {
+  if (!storageId || storageId === recipe.storageId) return true;
+  const hashOf = async (id: string) => {
+    const fileId = ctx.db.system.normalizeId("_storage", id);
+    return fileId && (await ctx.db.system.get(fileId))?.sha256;
+  };
+  const hash = await hashOf(storageId);
+  return !!hash && hash === (await hashOf(recipe.storageId));
+}
+
+/**
+ * The recipe an earlier try to save this very draft made, when the answer got
+ * lost on the way. One that differs, because either was changed since, is a
+ * recipe in its own right.
+ */
+async function savedBefore(
+  ctx: QueryCtx,
+  userId: string,
+  draftId: string | undefined,
+  recipe: RecipeWords,
+  storageId: string
+) {
+  if (!draftId) return null;
+  const draft = draftOf(draftId);
+  const tries = await ctx.db
+    .query("recipes")
+    .withIndex("by_userId_draftId", (q) =>
+      q.eq("userId", userId).gte("draftId", draft).lt("draftId", `${draft}\u007f`)
+    )
+    .order("desc")
+    .take(10);
+  const words = wordsOf(recipe);
+  for (const saved of tries) {
+    if (draftOf(saved.draftId!) !== draft || wordsOf(saved) !== words) continue;
+    if (await hasPhoto(ctx, saved, storageId)) return saved;
+  }
+  return null;
+}
+
+/** For the import action, which has the photo to see to before it saves. */
+export const savedDraft = internalQuery({
+  args: { ...recipeFields, userId: v.string(), draftId: v.optional(v.string()), photo: v.optional(v.id("_storage")) },
+  handler: async (ctx, { userId, draftId, photo, ...recipe }) => {
+    const saved = await savedBefore(ctx, userId, draftId, cleanRecipeInput(recipe), photo ?? "");
+    const withPhoto = photo && (await ctx.db.query("recipes").withIndex("by_storageId", (q) => q.eq("storageId", photo)).first());
+    return {
+      saved: saved && { recipeId: saved._id, imageSaved: saved.storageId !== "" },
+      /** An earlier try that was changed since has the photo, and a photo belongs to one recipe */
+      isPhotoTaken: !!withPhoto && withPhoto.userId === userId,
+    };
+  },
+});
+
 // Create a new recipe
 export const create = mutation({
   args: {
     ...recipeFields,
     /** Empty for a recipe without a photo */
     storageId: v.string(),
-    /** One per form or draft; saving the same one again updates the recipe. */
+    /** Names the form or draft, so sending the same recipe again doesn't make a second. */
     draftId: v.optional(v.string()),
   },
   handler: async (ctx, { draftId, ...rawArgs }) => {
@@ -282,13 +377,10 @@ export const create = mutation({
     if (draftId !== undefined && draftId.length > 64) {
       throw new ConvexError("Рецептата не се запази. Презареди страницата и опитай пак.");
     }
-    const saved = await findDraft(ctx, userId, draftId);
-    if (saved) {
-      await saveChanges(ctx, saved, rawArgs);
-      return saved._id;
-    }
-
     const args = cleanRecipeInput(rawArgs);
+    const saved = await savedBefore(ctx, userId, draftId, args, args.storageId);
+    if (saved) return saved._id;
+
     await assertImageAvailable(ctx, args.storageId);
     const quota = await takeQuota(ctx, userId, "newRecipes", NEW_RECIPES_QUOTA);
     if (!quota.ok) {
@@ -298,6 +390,7 @@ export const create = mutation({
     const authorName = await nameOf(ctx, userId);
     const recipeId = await ctx.db.insert("recipes", {
       ...args,
+      isLarge: sizeMark(args),
       servings: args.servings ?? undefined,
       sourceUrl: args.sourceUrl ?? undefined,
       draftId,
@@ -398,6 +491,7 @@ async function saveChanges(
     updates.ingredientKeys = undefined;
     updates.ingredientAmounts = undefined;
   }
+  updates.isLarge = sizeMark({ ...recipe, ...updates });
 
   await ctx.db.patch(recipe._id, updates);
   if (imageChanged) {
@@ -454,6 +548,37 @@ async function toFeedCard(ctx: QueryCtx, recipe: Doc<"recipes">, userId: string 
   return { ...card, authorName };
 }
 
+/** A search in one person's private recipes; `isPublic` is false, or undefined for those from before it existed. */
+const searchPrivate = (
+  ctx: QueryCtx,
+  userId: string,
+  search: string,
+  difficulty: string | undefined,
+  isPublic: false | undefined
+) =>
+  ctx.db.query("recipes").withSearchIndex("search_recipes", (q) => {
+    const scoped = q.search("searchText", search).eq("userId", userId).eq("isPublic", isPublic);
+    return difficulty ? scoped.eq("difficulty", difficulty) : scoped;
+  });
+
+async function* searchOwnPrivate(ctx: QueryCtx, userId: string, search: string, difficulty: string | undefined) {
+  yield* searchPrivate(ctx, userId, search, difficulty, false);
+  yield* searchPrivate(ctx, userId, search, difficulty, undefined);
+}
+
+// A signed-in search with more private matches than lead the first page goes
+// through these one after the other. Its cursors are "part:skip:cursor", where
+// `skip` counts the matches the first page has shown already. Other cursors are
+// public ones, as they always were.
+const SEARCH_PARTS = ["private", "older", "public"] as const;
+
+function searchCursor(cursor: string | null) {
+  const [, part, skip, at] = cursor?.match(/^(private|older|public):(\d+):(.*)$/) ?? [];
+  return part
+    ? { part: part as (typeof SEARCH_PARTS)[number], skip: Number(skip), at: at || null }
+    : { part: "public" as const, skip: 0, at: cursor };
+}
+
 // List all recipes for the authenticated user (paginated)
 //
 // Filters run on each page after it's read, so a page may come back short, or
@@ -483,7 +608,8 @@ export const list = query({
     const matches = (recipe: Doc<"recipes"> | null): recipe is Doc<"recipes"> =>
       canReadRecipe(recipe, userId) &&
       (!difficulty || recipe.difficulty === difficulty) &&
-      (!maxTime || recipe.cookingTime === undefined || recipe.cookingTime <= maxTime) &&
+      // "До 30 минути" is a promise a recipe without a time can't make
+      (!maxTime || (recipe.cookingTime !== undefined && recipe.cookingTime <= maxTime)) &&
       tags.every((tag) => recipe.tags?.includes(tag));
     const cards = (recipes: Doc<"recipes">[]) =>
       Promise.all(recipes.map((recipe) => toFeedCard(ctx, recipe, userId)));
@@ -493,7 +619,7 @@ export const list = query({
         .query("favorites")
         .withIndex("by_user", (q) => q.eq("userId", userId))
         .order("desc")
-        .paginate(args.paginationOpts);
+        .paginate({ ...args.paginationOpts, numItems: Math.min(args.paginationOpts.numItems, FULL_RECIPES_PAGE) });
       const recipes = await Promise.all(favorites.page.map((favorite) => ctx.db.get(favorite.recipeId)));
       const needle = search?.toLowerCase();
       return {
@@ -516,6 +642,27 @@ export const list = query({
     const mine = args.myRecipesOnly ? userId : undefined;
 
     if (search) {
+      // Without `endCursor`, which only fits queries by an index
+      const { cursor } = args.paginationOpts;
+      const numItems = Math.min(args.paginationOpts.numItems, FULL_RECIPES_PAGE);
+      const { part, skip, at } = searchCursor(cursor);
+
+      if (part !== "public") {
+        const next = SEARCH_PARTS[SEARCH_PARTS.indexOf(part) + 1];
+        if (!userId) return { page: [], isDone: false, continueCursor: `${next}:0:` };
+        const found = await searchPrivate(ctx, userId, search, difficulty, part === "private" ? false : undefined)
+          // The skipped ones are few or small, see `OWN_PRIVATE_SEARCH`
+          .paginate({ numItems: numItems + skip, cursor: at });
+        const left = Math.max(0, skip - found.page.length);
+        return {
+          page: await cards(found.page.slice(skip).filter(matches)),
+          isDone: false,
+          continueCursor: found.isDone ? `${next}:${next === "public" ? 0 : left}:` : `${part}:${left}:${found.continueCursor}`,
+        };
+      }
+
+      // The same query whoever asks: when somebody turns out to be signed in,
+      // Convex runs it again from where it ended, and refuses if it's another
       const found = await ctx.db
         .query("recipes")
         .withSearchIndex("search_recipes", (q) => {
@@ -523,28 +670,25 @@ export const list = query({
           const scoped = mine ? text.eq("userId", mine) : text.eq("isPublic", true);
           return difficulty ? scoped.eq("difficulty", difficulty) : scoped;
         })
-        .paginate(args.paginationOpts);
+        .paginate({ numItems, cursor: at });
 
       // A search index can't OR "public" with "mine", so the signed-in user's
       // own private matches are fetched separately and lead the first page.
-      let ownPrivate: Doc<"recipes">[] = [];
-      if (userId && !mine && args.paginationOpts.cursor === null) {
-        const own = await ctx.db
-          .query("recipes")
-          .withSearchIndex("search_recipes", (q) => {
-            const scoped = q.search("searchText", search).eq("userId", userId);
-            return difficulty ? scoped.eq("difficulty", difficulty) : scoped;
-          })
-          .take(OWN_PRIVATE_SEARCH_LIMIT);
-        ownPrivate = own.filter((recipe) => recipe.isPublic !== true);
-      }
-      return { ...found, page: await cards([...ownPrivate, ...found.page].filter(matches)) };
+      if (!userId || mine || cursor !== null) return { ...found, page: await cards(found.page.filter(matches)) };
+      const own = await takeWithinBudget(searchOwnPrivate(ctx, userId, search, difficulty), OWN_PRIVATE_SEARCH);
+      if (own.isAll) return { ...found, page: await cards([...own.rows, ...found.page].filter(matches)) };
+      const lead = own.rows.slice(0, numItems);
+      return { page: await cards(lead.filter(matches)), isDone: false, continueCursor: `private:${lead.length}:` };
     }
 
     const source = mine ? ownRecipes(ctx, mine) : readableRecipes(ctx, userId);
     const result = await source
       .filterWith(async (recipe) => matches(recipe))
-      .paginate({ ...args.paginationOpts, maximumRowsRead: FEED_MAX_ROWS_READ });
+      .paginate({
+        ...args.paginationOpts,
+        maximumRowsRead: FEED_MAX_ROWS_READ,
+        maximumBytesRead: PAGE_MAX_BYTES_READ,
+      });
     return { ...result, page: await cards(result.page) };
   },
 });
@@ -554,6 +698,7 @@ async function toDetail(ctx: QueryCtx, recipe: Doc<"recipes">, userId: string | 
   return {
     ...recipe,
     draftId: undefined, // Only the form that made it needs to know
+    isLarge: undefined,
     imageUrl: recipe.storageId ? await ctx.storage.getUrl(recipe.storageId) : null,
     authorName: (await nameOf(ctx, recipe.userId)) || undefined,
     isFavorite: await isRecipeFavorite(ctx, recipe._id, userId),
@@ -610,19 +755,16 @@ export const searchByIngredients = query({
       return [];
     }
 
-    const recipes = await takeWithinBudget(readableRecipes(ctx, userId));
+    const recipes = await recipesToChooseFrom(ctx, userId);
+    const matcher = pantryMatcher();
     const terms = args.split
       ? splitUnmatchedTerms(typed, (term) =>
-          recipes.some((recipe) =>
-            recipe.ingredients.some((line, i) => pantryTermMatches(term, line, recipe.ingredientKeys?.[i]))
-          )
+          recipes.some((recipe) => matcher.linesWith(recipe, [term]).includes(true))
         )
       : typed;
 
     const found = recipes.flatMap((recipe) => {
-      const has = recipe.ingredients.map((line, i) =>
-        terms.some((term) => pantryTermMatches(term, line, recipe.ingredientKeys?.[i]))
-      );
+      const has = matcher.linesWith(recipe, terms);
       const matchingIngredients = recipe.ingredients.filter((_, i) => has[i]);
       if (matchingIngredients.length === 0) return [];
       return [
@@ -636,10 +778,20 @@ export const searchByIngredients = query({
       ];
     });
 
+    // Equally good ones go in turns by author, everybody's newest first
+    const turns = new Map<string, number>();
+    const inTurns = found.map((match) => {
+      const key = `${match.matchPercentage} ${match.recipe.userId}`;
+      const turn = turns.get(key) ?? 0;
+      turns.set(key, turn + 1);
+      return { match, turn };
+    });
+
     return await Promise.all(
-      found
-        .sort((a, b) => b.matchPercentage - a.matchPercentage)
+      inTurns
+        .sort((a, b) => b.match.matchPercentage - a.match.matchPercentage || a.turn - b.turn)
         .slice(0, 100)
+        .map(({ match }) => match)
         .map(async ({ recipe, ...match }) => ({
           ...(await toCard(ctx, recipe, userId)),
           // "Имаш 3 от 11" counts them
@@ -650,23 +802,23 @@ export const searchByIngredients = query({
   },
 });
 
+/** A profile shows this many of somebody's newest public recipes, or as many as fit in the bytes. */
+const PROFILE_LIMITS = { maxRows: 500, maxBytes: 10 * 1024 * 1024 };
+
 // List public recipes by user
 export const listPublic = query({
   args: { userId: v.string() },
   handler: async (ctx, args) => {
     const currentUserId = (await getUserId(ctx)) ?? undefined;
 
-    const recipes = await ctx.db
-      .query("recipes")
-      .withIndex("by_userId", (q) => q.eq("userId", args.userId))
-      .order("desc")
-      .collect();
-
-    return await Promise.all(
-      recipes
-        .filter((recipe) => recipe.isPublic === true)
-        .map((recipe) => toCard(ctx, recipe, currentUserId))
+    const { rows: recipes } = await takeWithinBudget(
+      ctx.db
+        .query("recipes")
+        .withIndex("by_userId_isPublic", (q) => q.eq("userId", args.userId).eq("isPublic", true))
+        .order("desc"),
+      PROFILE_LIMITS
     );
+    return await Promise.all(recipes.map((recipe) => toCard(ctx, recipe, currentUserId)));
   },
 });
 

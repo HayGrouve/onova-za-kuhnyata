@@ -2,6 +2,8 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test, vi, beforeEach, afterEach } from "vitest";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { tryOf } from "../lib/draft-id";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -265,7 +267,8 @@ describe("recipe feed and search", () => {
     const hard = await t.query(api.recipes.list, { difficulty: "Hard", paginationOpts: page });
     expect(hard.page.map((r) => r.title)).toEqual(["Slow"]);
     const quick = await host.query(api.recipes.list, { maxTime: 30, paginationOpts: page });
-    expect(quick.page.map((r) => r.title).sort()).toEqual(["Hidden", "Quick"]);
+    // "Hidden" has no time, so it isn't promised to be quick
+    expect(quick.page.map((r) => r.title)).toEqual(["Quick"]);
   });
 
   test("updating without isPublic or tags keeps them", async () => {
@@ -440,17 +443,88 @@ describe("servings and source", () => {
   });
 });
 
-describe("saving one draft twice", () => {
-  test("updates the same recipe instead of making a second", async () => {
+describe("sending one draft more than once", () => {
+  const count = (t: ReturnType<typeof setup>["t"]) => t.run(async (ctx) => (await ctx.db.query("recipes").collect()).length);
+
+  test("makes one recipe", async () => {
     const { t, host, guest } = setup();
+    const similar = await host.mutation(api.recipes.create, { ...baseRecipe, draftId: "draft-10" });
     const first = await host.mutation(api.recipes.create, { ...baseRecipe, draftId: "draft-1" });
-    const again = await host.mutation(api.recipes.create, { ...baseRecipe, title: "Better pancakes", draftId: "draft-1" });
-    expect(again).toBe(first);
-    expect((await host.query(api.recipes.get, { id: first }))?.title).toBe("Better pancakes");
+    expect(first).not.toBe(similar);
+    // The app names every try of a draft; pages from before that send the same name
+    for (const draftId of ["draft-1", "draft-1~a", "draft-1~b"]) {
+      expect(await host.mutation(api.recipes.create, { ...baseRecipe, title: ` ${baseRecipe.title} `, draftId })).toBe(first);
+    }
+    expect((await host.query(api.recipes.get, { id: first }))?.updatedAt).toBeUndefined();
     // Someone else's draft with the same id is their own
     const other = await guest.mutation(api.recipes.create, { ...baseRecipe, draftId: "draft-1" });
     expect(other).not.toBe(first);
-    expect(await t.run(async (ctx) => (await ctx.db.query("recipes").collect()).length)).toBe(2);
+    expect(await count(t)).toBe(3);
+  });
+
+  // The answer to the first save got lost, so the page still has the draft
+  test.each([["the app", tryOf], ["a page from before", (draftId: string) => draftId]])(
+    "never writes over a recipe that is there: %s",
+    async (_, nameOfTry) => {
+      const { t, host } = setup();
+      const send = (title: string) => host.mutation(api.recipes.create, { ...baseRecipe, title, draftId: nameOfTry("draft-1") });
+      const titleOf = async (id: Id<"recipes">) => (await host.query(api.recipes.get, { id }))?.title;
+      const first = await send("Pancakes");
+
+      // Not even one nobody touched since
+      const second = await send("Waffles");
+      expect(second).not.toBe(first);
+      expect(await titleOf(first)).toBe("Pancakes");
+
+      await host.mutation(api.recipes.update, { id: first, ...baseRecipe, storageId: undefined, title: "Pancakes, better" });
+      const third = await send("Crepes");
+      expect(await titleOf(first)).toBe("Pancakes, better");
+      expect(await titleOf(second)).toBe("Waffles");
+      expect(await titleOf(third)).toBe("Crepes");
+
+      // The old words don't bring the old version back either
+      await send("Pancakes");
+      expect(await titleOf(first)).toBe("Pancakes, better");
+      // And each of them sent again is still one recipe
+      expect(await send("Crepes")).toBe(third);
+      expect(await count(t)).toBe(4);
+    }
+  );
+
+  test("a photo added again finds the same recipe, another photo makes another one", async () => {
+    const { t, host } = setup();
+    const photo = (content: string) => t.run((ctx) => ctx.storage.store(new Blob([content], { type: "image/png" })));
+    const send = (storageId: string) => host.mutation(api.recipes.create, { ...baseRecipe, storageId, draftId: tryOf("draft-1") });
+    const storedPhoto = (id: Id<"recipes">) => t.run(async (ctx) => (await ctx.db.get(id))?.storageId);
+    const one = await photo("мусака");
+    const first = await send(one);
+    expect(await send("")).toBe(first);
+    expect(await send(await photo("мусака"))).toBe(first);
+    const second = await send(await photo("баница"));
+    expect(second).not.toBe(first);
+    expect(await storedPhoto(first)).toBe(one);
+    // Also when the first one went without a photo
+    const bare = await host.mutation(api.recipes.create, { ...baseRecipe, draftId: "draft-2" });
+    expect(await host.mutation(api.recipes.create, { ...baseRecipe, storageId: await photo("мусака"), draftId: "draft-2" })).not.toBe(bare);
+    expect(await storedPhoto(bare)).toBe("");
+  });
+
+  test("an import changed after a lost answer is a new recipe with the photo too", async () => {
+    const { t, host } = setup();
+    const { title, description, ingredients, steps } = baseRecipe;
+    const imageStorageId = await t.run((ctx) => ctx.storage.store(new Blob(["x"], { type: "image/png" })));
+    const send = (title: string) => host.action(api.importRecipe.save, {
+      title, description, ingredients, steps, tags: [], isPublic: true, draftId: tryOf("import-1"), imageStorageId,
+    });
+    const first = await send(title);
+    expect(await send(title)).toEqual(first);
+    const second = await send("Waffles");
+    expect(second).toMatchObject({ imageSaved: true });
+    expect(second.recipeId).not.toBe(first.recipeId);
+    const [a, b] = await t.run((ctx) => Promise.all([ctx.db.get(first.recipeId), ctx.db.get(second.recipeId)]));
+    expect([a?.title, b?.title]).toEqual([title, "Waffles"]);
+    expect(a?.storageId).toBe(imageStorageId);
+    expect(b?.storageId).not.toBe(imageStorageId);
   });
 
   test("an import retry too, and the draft id stays private", async () => {

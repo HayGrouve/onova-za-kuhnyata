@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { query } from "./_generated/server";
 
 const PAGE = 100;
-/** A maximum-size recipe is ~250 KB, so a page is limited by bytes as well. */
+/** A recipe can be 1 MiB, so a page is limited by bytes as well. */
 const MAX_BYTES = 4 * 1024 * 1024;
 
 /**
