@@ -7,8 +7,6 @@ import {
   useConvexAuth,
   useQuery,
 } from "convex/react";
-// The feed is built from merged index streams, whose pages must be pinned
-import { usePaginatedQuery } from "convex-helpers/react";
 import { api } from "../convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import { useUser } from "@clerk/nextjs";
@@ -25,18 +23,17 @@ import {
   countFilters,
   MAX_TIME_ANY,
   NO_FILTERS,
-  PAGE_SIZE,
   productList,
   readFilters,
   writeFilters,
   type HomeFilters,
 } from "@/lib/home-filters";
+import { RecipeFeed } from "@/components/RecipeFeed";
 import { RecipeCard, RecipePhoto } from "@/components/RecipeCard";
 import { RecipeCardSkeleton } from "@/components/RecipeCardSkeleton";
 import {
   ArrowRight,
   Heart,
-  Loader2,
   Play,
   Plus,
   Search,
@@ -65,10 +62,6 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 
-// Filtered pages can come back short or empty while there are more, so keep
-// asking until there's something to look at, up to a point
-const ENOUGH_RESULTS = 8;
-const MAX_AUTO_PAGES = 10;
 const QUICK_MINUTES = 30;
 
 type Recipe = FunctionReturnType<typeof api.recipes.list>["page"][number];
@@ -148,21 +141,6 @@ function HomeContent({ initial, signedOut }: HomeProps) {
     favoritesOnly: favorites || undefined,
     myRecipesOnly: mine || undefined,
   };
-  const { results, status, loadMore, isLoading } = usePaginatedQuery(
-    api.recipes.list,
-    products ? "skip" : args,
-    { initialNumItems: PAGE_SIZE }
-  );
-
-  const argsKey = JSON.stringify(args);
-  const autoLoaded = useRef({ argsKey, pages: 0 });
-  useEffect(() => {
-    if (autoLoaded.current.argsKey !== argsKey) autoLoaded.current = { argsKey, pages: 0 };
-    if (status !== "CanLoadMore" || results.length >= ENOUGH_RESULTS) return;
-    if (autoLoaded.current.pages >= MAX_AUTO_PAGES) return;
-    autoLoaded.current.pages++;
-    loadMore(PAGE_SIZE);
-  }, [argsKey, status, results.length, loadMore]);
 
   const activeFilterCount = countFilters(filters);
   const browsing = activeFilterCount > 0 || query !== "";
@@ -190,44 +168,6 @@ function HomeContent({ initial, signedOut }: HomeProps) {
     else if (shelf.id === "favorites") change({ favorites: true });
     else if (shelf.tag) change({ tags: [shelf.tag] });
   };
-
-  const nothingYet = results.length === 0;
-  const content = products ? (
-    <PantryResults terms={products} />
-  ) : status === "LoadingFirstPage" ? (
-    !browsing && initial.length > 0 ? (
-      <Discover recipes={initial} onOpenShelf={openShelf} />
-    ) : (
-      <Searching skeleton={browsing ? <ResultsSkeleton /> : <DiscoverSkeleton />} />
-    )
-  ) : nothingYet && status === "LoadingMore" ? (
-    <Searching />
-  ) : nothingYet && status === "CanLoadMore" ? (
-    <p className="mt-10 text-center text-muted-foreground" role="status">
-      В най-новите рецепти няма такава. Да търся ли и в по-старите?
-    </p>
-  ) : nothingYet ? (
-    query && activeFilterCount === 0 ? (
-      <PantryResults terms={[query]} insteadOf={query} onClear={clear} />
-    ) : (
-      <EmptyState
-        filtered={browsing}
-        none={activeFilterCount !== 1 || query ? undefined : mine ? "mine" : favorites ? "favorites" : undefined}
-        onClear={clear}
-      />
-    )
-  ) : browsing ? (
-    <section className="mt-8">
-      <p className="text-sm text-muted-foreground" aria-live="polite">
-        {results.length}
-        {status === "Exhausted" ? "" : "+"} {results.length === 1 ? "рецепта" : "рецепти"}
-        {query && <> за &bdquo;{query}&ldquo;</>}
-      </p>
-      <RecipeGrid recipes={results} />
-    </section>
-  ) : (
-    <Discover recipes={results} onOpenShelf={openShelf} />
-  );
 
   return (
     <div className="container mx-auto px-4 pb-16 pt-6 md:pt-10">
@@ -346,16 +286,59 @@ function HomeContent({ initial, signedOut }: HomeProps) {
         </SheetContent>
       </Sheet>
 
-      {content}
-
-      {!products && status === "CanLoadMore" && (
-        <div className="flex justify-center pt-10">
-          <Button variant="outline" size="lg" onClick={() => loadMore(PAGE_SIZE)} disabled={isLoading}>
-            {isLoading && <Loader2 className="animate-spin" />}
-            {nothingYet ? "Търси още" : "Покажи още"}
-          </Button>
-        </div>
-      )}
+      <RecipeFeed args={products ? "skip" : args}>
+        {({ recipes, status, loadMore }) => {
+          const nothingYet = recipes.length === 0;
+          const content = products ? (
+            <PantryResults terms={products} />
+          ) : status === "LoadingFirstPage" ? (
+            !browsing && initial.length > 0 ? (
+              <Discover recipes={initial} onOpenShelf={openShelf} />
+            ) : (
+              <Searching skeleton={browsing ? <ResultsSkeleton /> : <DiscoverSkeleton />} />
+            )
+          ) : nothingYet && status === "LoadingMore" ? (
+            <Searching />
+          ) : nothingYet && status === "CanLoadMore" ? (
+            <p className="mt-10 text-center text-muted-foreground" role="status">
+              В най-новите рецепти няма такава. Да търся ли и в по-старите?
+            </p>
+          ) : nothingYet ? (
+            query && activeFilterCount === 0 ? (
+              <PantryResults terms={[query]} insteadOf={query} onClear={clear} />
+            ) : (
+              <EmptyState
+                filtered={browsing}
+                none={activeFilterCount !== 1 || query ? undefined : mine ? "mine" : favorites ? "favorites" : undefined}
+                onClear={clear}
+              />
+            )
+          ) : browsing ? (
+            <section className="mt-8">
+              <p className="text-sm text-muted-foreground" aria-live="polite">
+                {recipes.length}
+                {status === "Exhausted" ? "" : "+"} {recipes.length === 1 ? "рецепта" : "рецепти"}
+                {query && <> за &bdquo;{query}&ldquo;</>}
+              </p>
+              <RecipeGrid recipes={recipes} />
+            </section>
+          ) : (
+            <Discover recipes={recipes} onOpenShelf={openShelf} />
+          );
+          return (
+            <>
+              {content}
+              {!products && status === "CanLoadMore" && (
+                <div className="flex justify-center pt-10">
+                  <Button variant="outline" size="lg" onClick={loadMore}>
+                    {nothingYet ? "Търси още" : "Покажи още"}
+                  </Button>
+                </div>
+              )}
+            </>
+          );
+        }}
+      </RecipeFeed>
     </div>
   );
 }

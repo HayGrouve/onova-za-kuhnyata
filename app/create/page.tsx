@@ -5,6 +5,7 @@ import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLeaveGuard } from "@/hooks/use-leave-guard";
+import { useRecipeDraft } from "@/hooks/use-recipe-draft";
 import { logFailure, useOnlineMutation } from "@/hooks/use-online";
 import { LoadingOrOffline } from "@/components/offline/NoConnection";
 import { OfflineNotice } from "@/components/offline/OfflineNotice";
@@ -63,9 +64,11 @@ import {
 
 import { FormSection, StatusBadge, type SectionMeta } from "@/components/import/FormSection";
 import { ListEditor, toRows, type ListKind } from "@/components/ListEditor";
+import { DraftNoticeBar } from "@/components/DraftNoticeBar";
 import { ServingsInput } from "@/components/ServingsInput";
 import { newDraftId } from "@/lib/draft-id";
 import { errorText } from "@/lib/error-text";
+import { hasWords, sameFields, type DraftFields, type RecipeDraft } from "@/lib/recipe-drafts";
 import { compressImage } from "@/lib/image-utils";
 import { offerInstallLater } from "@/lib/install-offer";
 import { sourceHost } from "@/lib/source-url";
@@ -454,6 +457,35 @@ function SectionNav({
   );
 }
 
+// --- Drafts ---
+
+const DISCARDED_TOAST = "recipe-draft-discarded";
+
+const toFields = (values: RecipeFormValues): DraftFields => ({
+  title: values.title,
+  description: values.description,
+  ingredients: values.ingredients.map((row) => row.value),
+  steps: values.steps.map((row) => row.value),
+  tags: values.tags ?? [],
+  isPublic: values.isPublic,
+  cookingTime: values.cookingTime ?? null,
+  calories: values.calories ?? null,
+  servings: values.servings ?? null,
+  difficulty: values.difficulty ?? null,
+});
+
+const toFormValues = (fields: DraftFields) =>
+  ({
+    ...fields,
+    ingredients: toRows(fields.ingredients),
+    steps: toRows(fields.steps),
+    // Empty as a cleared field is: undefined would bring the saved value back
+    cookingTime: fields.cookingTime ?? "",
+    calories: fields.calories ?? "",
+    servings: fields.servings ?? "",
+    difficulty: fields.difficulty ?? null,
+  }) as unknown as RecipeFormValues;
+
 // --- Main Component ---
 
 // Next keeps the page's state when only ?edit= changes, so every recipe, and a
@@ -483,8 +515,10 @@ function CreateRecipeContent({ editId }: { editId: Id<"recipes"> | null }) {
   const [photoRemoved, setPhotoRemoved] = useState(false);
   const [sourceRemoved, setSourceRemoved] = useState(false);
   const imagePreview = image?.previewUrl ?? (photoRemoved ? null : (existingRecipe?.imageUrl ?? null));
+  // A draft had a new photo, and photos aren't kept on the device
+  const [photoLost, setPhotoLost] = useState(false);
   // One per open form, so trying a failed save again can't make a second recipe
-  const [draftId] = useState(newDraftId);
+  const [draftId, setDraftId] = useState(newDraftId);
   // The photo already sent, so trying again doesn't send it twice
   const uploaded = useRef<{ file: File; storageId: Id<"_storage"> } | null>(null);
 
@@ -510,27 +544,28 @@ function CreateRecipeContent({ editId }: { editId: Id<"recipes"> | null }) {
 
   // Load the recipe into the form once. Later live updates (a save from
   // another tab, background ingredient tagging) must not wipe unsaved edits.
-  const loadedRecipeId = useRef<string | null>(null);
-  // The version that was loaded, so saving can detect edits made elsewhere
-  const loadedVersion = useRef<number | undefined>(undefined);
+  // The version is the one that was loaded, so saving can detect edits made elsewhere.
+  const [loaded, setLoaded] = useState<{ fields: DraftFields; version: number }>();
+  if (ownRecipe && !loaded) {
+    setLoaded({
+      fields: {
+        title: ownRecipe.title,
+        description: ownRecipe.description,
+        ingredients: ownRecipe.ingredients,
+        steps: ownRecipe.steps,
+        tags: ownRecipe.tags ?? [],
+        isPublic: ownRecipe.isPublic ?? false,
+        cookingTime: ownRecipe.cookingTime,
+        calories: ownRecipe.calories,
+        servings: ownRecipe.servings,
+        difficulty: ownRecipe.difficulty,
+      },
+      version: ownRecipe.updatedAt ?? ownRecipe._creationTime,
+    });
+  }
   useEffect(() => {
-    if (existingRecipe && loadedRecipeId.current !== existingRecipe._id) {
-      loadedRecipeId.current = existingRecipe._id;
-      loadedVersion.current = existingRecipe.updatedAt ?? existingRecipe._creationTime;
-      form.reset({
-        title: existingRecipe.title,
-        description: existingRecipe.description,
-        ingredients: toRows(existingRecipe.ingredients),
-        steps: toRows(existingRecipe.steps),
-        tags: existingRecipe.tags || [],
-        isPublic: existingRecipe.isPublic || false,
-        cookingTime: existingRecipe.cookingTime,
-        difficulty: (existingRecipe.difficulty ?? null) as RecipeFormValues["difficulty"],
-        calories: existingRecipe.calories,
-        servings: existingRecipe.servings,
-      });
-    }
-  }, [existingRecipe, form]);
+    if (loaded) form.reset(toFormValues(loaded.fields));
+  }, [loaded, form]);
 
   useEffect(() => {
     const url = image?.previewUrl;
@@ -555,6 +590,7 @@ function CreateRecipeContent({ editId }: { editId: Id<"recipes"> | null }) {
 
   const removeImage = () => {
     setImage(null);
+    setPhotoLost(false);
     setPhotoRemoved(true);
   };
 
@@ -571,6 +607,60 @@ function CreateRecipeContent({ editId }: { editId: Id<"recipes"> | null }) {
   const [saved, setSaved] = useState(false);
   const { isDirty } = form.formState;
   const hasUnsavedChanges = (isDirty || image !== null || photoRemoved || sourceRemoved) && !saved;
+
+  // Kept on the device meanwhile, in case the phone drops the page
+  const fields = toFields(values as RecipeFormValues);
+  const isWorthKeeping = loaded
+    ? photoRemoved || sourceRemoved || !sameFields(fields, loaded.fields)
+    : hasWords(fields);
+  const changes =
+    hasUnsavedChanges && isWorthKeeping
+      ? {
+          draftId,
+          recipeId: editId ?? undefined,
+          baseVersion: loaded?.version,
+          fields,
+          photoRemoved,
+          sourceRemoved,
+          hadPhoto: image !== null || photoLost,
+        }
+      : null;
+  /** A draft in the form, or without one the form as it was at first */
+  const fill = (draft: Pick<RecipeDraft, "fields" | "draftId" | "photoRemoved" | "sourceRemoved" | "hadPhoto"> | null) => {
+    if (draft) form.reset(toFormValues(draft.fields), { keepDefaultValues: true });
+    else {
+      form.reset();
+      setImage(null);
+    }
+    setPhotoRemoved(!!draft?.photoRemoved);
+    setSourceRemoved(!!draft?.sourceRemoved);
+    setPhotoLost(!!draft?.hadPhoto);
+    if (!editId) setDraftId(draft?.draftId ?? newDraftId());
+  };
+  const draft = useRecipeDraft({
+    recipeId: editId ?? undefined,
+    draftId,
+    saved: loaded,
+    changes,
+    fill,
+  });
+  const sayDiscarded = (undo: () => void) =>
+    toast(editId ? "Промените са изхвърлени" : "Черновата е изхвърлена", {
+      id: DISCARDED_TOAST,
+      action: { label: "Отмени", onClick: undo },
+    });
+  const startOver = () => {
+    const photo = image?.file;
+    const undo = draft.startOver();
+    if (!undo) return;
+    sayDiscarded(() => {
+      undo();
+      if (photo) setImage({ file: photo, previewUrl: URL.createObjectURL(photo) });
+    });
+  };
+  // Its "Отмени" is about this form
+  useEffect(() => () => void toast.dismiss(DISCARDED_TOAST), []);
+
   const [confirmLeave, setConfirmLeave] = useState(false);
   // What "Изхвърли" does: go back (Cancel, Back button) or follow the clicked link
   const discardRef = useRef<() => void>(() => {});
@@ -672,16 +762,17 @@ function CreateRecipeContent({ editId }: { editId: Id<"recipes"> | null }) {
           ...recipeData,
           storageId: storageId ?? (photoRemoved ? "" : undefined),
           sourceUrl: sourceRemoved ? null : undefined,
-          baseVersion: loadedVersion.current,
+          baseVersion: loaded?.version,
         });
         savedId = editId;
       } else {
-        savedId = await createRecipe({ ...recipeData, storageId: storageId ?? "", draftId });
+        savedId = await draft.send((tryId) => createRecipe({ ...recipeData, storageId: storageId ?? "", draftId: tryId }));
         offerInstallLater();
       }
 
       clearTimeout(slowSave);
       setSaved(true);
+      draft.forget();
       toast.success("Рецептата е запазена");
       // Replace the editor in history, so Back from the recipe doesn't reopen it
       router.replace(`/recipe/${savedId}`);
@@ -795,6 +886,15 @@ function CreateRecipeContent({ editId }: { editId: Id<"recipes"> | null }) {
           </Button>
         )}
       </div>
+
+      <DraftNoticeBar
+        notice={draft.notice}
+        photoLost={photoLost && image === null}
+        onRestore={draft.restore}
+        onStartOver={startOver}
+        onDecline={(notice) => sayDiscarded(draft.decline(notice))}
+        onDismiss={draft.dismiss}
+      />
 
       <div className="grid gap-8 lg:grid-cols-[13rem_1fr]">
         <aside className="hidden lg:block">
@@ -911,6 +1011,7 @@ function CreateRecipeContent({ editId }: { editId: Id<"recipes"> | null }) {
             <AlertDialogAction
               onClick={() => {
                 discardConfirmed.current = true;
+                draft.forget();
               }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >

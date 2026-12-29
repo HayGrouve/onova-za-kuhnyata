@@ -45,6 +45,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { OfflineNotice } from "@/components/offline/OfflineNotice";
+import { SignInLink } from "@/components/SignInLink";
 import { RecipePhoto } from "@/components/RecipeCard";
 import { PortionControl, UnitsControl } from "@/components/portion-control";
 import { formatIngredients } from "@/lib/quantities";
@@ -55,6 +56,7 @@ import { CookLink } from "@/components/cook/CookLink";
 import { LoadingOrOffline } from "@/components/offline/NoConnection";
 import { createRepeatGuard } from "@/lib/repeats";
 import { shareOrCopy } from "@/lib/share";
+import { signInHref } from "@/lib/sign-in-redirect";
 import { useUnitSystem } from "@/hooks/use-unit-system";
 import { cn, pluralize } from "@/lib/utils";
 import { difficultyLabel, formatMinutes, tagLabel } from "@/lib/labels";
@@ -246,7 +248,7 @@ function RecipeDetailContent({ id, initial }: { id: string; initial: RecipeDetai
         <div className="mt-8 flex flex-wrap items-center gap-x-1.5 gap-y-2 sm:gap-2 print:hidden">
           <Button asChild size="lg" className="h-12 text-base max-sm:w-full sm:h-11">
             {/* Signing in on the way brings you back to the same amount */}
-            <CookLink href={signedOut ? `/sign-in?redirect_url=${encodeURIComponent(cookHref)}` : cookHref}>
+            <CookLink href={signedOut ? signInHref(cookHref) : cookHref}>
               <Play />
               {signedOut ? "Влез, за да готвиш" : "Започни да готвиш"}
             </CookLink>
@@ -490,7 +492,6 @@ function ClampedText({ text }: { text: string }) {
 
 /** The same words whether it's missing, deleted or somebody's private recipe. */
 export function RecipeNotFound() {
-  const pathname = usePathname();
   return (
     <div className="container mx-auto max-w-md px-4 py-24 text-center">
       <h1 className="font-display text-2xl font-bold">Няма такава рецепта</h1>
@@ -503,7 +504,7 @@ export function RecipeNotFound() {
         </Button>
         <Unauthenticated>
           <Button asChild>
-            <Link href={`/sign-in?redirect_url=${encodeURIComponent(pathname)}`}>Влез, ако е твоя</Link>
+            <SignInLink>Влез, ако е твоя</SignInLink>
           </Button>
         </Unauthenticated>
       </div>

@@ -1,11 +1,9 @@
 "use client";
 
-// "Сложи в плана" for a recipe page: pick a day and a meal, done. Needs only
-// the recipe; signed-out visitors go to sign-in and come back.
+// "Сложи в плана" for a recipe page, for people who are signed in: pick a day
+// and a meal, done.
 import { useState } from "react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useConvexAuth, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { CalendarPlus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
@@ -40,27 +38,13 @@ type Props = {
 } & Pick<React.ComponentProps<typeof Button>, "variant" | "size" | "className">;
 
 export function PlanRecipeButton({ recipeId, title, amount = {}, ...button }: Props) {
-  const { isAuthenticated, isLoading } = useConvexAuth();
-  const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
 
-  const face = (
-    <>
-      <CalendarPlus /> <span className="sr-only">Сложи</span> В плана
-    </>
-  );
-  if (!isAuthenticated && !isLoading) {
-    return (
-      <Button asChild variant="outline" {...button}>
-        <Link href={`/sign-in?redirect_url=${encodeURIComponent(pathname)}`}>{face}</Link>
-      </Button>
-    );
-  }
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" {...button} disabled={isLoading}>
-          {face}
+        <Button variant="outline" {...button}>
+          <CalendarPlus /> <span className="sr-only">Сложи</span> В плана
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">

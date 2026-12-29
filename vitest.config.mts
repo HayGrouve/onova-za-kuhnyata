@@ -6,7 +6,7 @@ export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL(".", import.meta.url)) } },
   test: {
     environment: "edge-runtime",
-    server: { deps: { inline: ["convex-test"] } },
-    include: ["convex/**/*.test.ts", "lib/**/*.test.ts"],
+    server: { deps: { inline: ["convex-test", "convex-helpers"] } },
+    include: ["convex/**/*.test.ts", "lib/**/*.test.ts", "{app,components,hooks}/**/*.test.{ts,tsx}"],
   },
 });

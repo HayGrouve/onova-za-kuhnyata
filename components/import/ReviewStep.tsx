@@ -2,7 +2,6 @@
 
 // Smart Import: review and edit the draft, then save it.
 import { useRef, useState } from "react";
-import { useOnlineAction, useOnlineMutation } from "@/hooks/use-online";
 import { OfflineNotice } from "@/components/offline/OfflineNotice";
 import { useRouter } from "next/navigation";
 import {
@@ -19,7 +18,6 @@ import {
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,7 +29,6 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { compressImage } from "@/lib/image-utils";
-import { uploadImage } from "@/lib/upload-image";
 import { sourceHost } from "@/lib/source-url";
 import { offerInstallLater } from "@/lib/install-offer";
 import { PREDEFINED_TAGS, RECIPE_LIMITS } from "@/lib/constants";
@@ -45,24 +42,24 @@ import {
   type Editor,
   type ImageState,
 } from "./lib";
+import { useSaveImport } from "./use-save-import";
 
 type Props = {
   editor: Editor;
   onChange: (editor: Editor) => void;
+  onSent: (isSent: boolean) => void;
   onStartOver: () => void;
   onSaved: () => void;
 };
 
-export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
+export function ReviewStep({ editor, onChange, onSent, onStartOver, onSaved }: Props) {
   const router = useRouter();
-  const save = useOnlineAction(api.importRecipe.save);
-  const generateUploadUrl = useOnlineMutation(api.recipes.generateUploadUrl, "repeat");
+  const { save, isSaving } = useSaveImport(editor, onSent);
 
   const { result, form, image } = editor;
   const { draft } = result;
   const [extrasOpen, setExtrasOpen] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
-  const [saving, setSaving] = useState(false);
 
   const setForm = (patch: Partial<EditableDraft>) => onChange({ ...editor, form: { ...form, ...patch } });
   const setImage = (next: ImageState) => onChange({ ...editor, image: next });
@@ -160,33 +157,8 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
       return;
     }
 
-    setSaving(true);
     try {
-      let imageStorageId: Id<"_storage"> | undefined;
-      let imageUrl: string | undefined;
-      if (image.kind === "stored") imageStorageId = image.storageId;
-      if (image.kind === "remote") imageUrl = image.url;
-      if (image.kind === "file") imageStorageId = await uploadImage(image.file, generateUploadUrl);
-
-      const toNumber = (s: string) => (s.trim() ? Math.round(Number(s)) : undefined);
-
-      const { recipeId, imageSaved } = await save({
-        title: form.title.trim(),
-        description: form.description.trim(),
-        ingredients: form.ingredients.map((r) => r.value.trim()).filter(Boolean),
-        steps: form.steps.map((r) => r.value.trim()).filter(Boolean),
-        cookingTime: toNumber(form.cookingTime),
-        calories: toNumber(form.calories),
-        servings: toNumber(form.servings),
-        sourceUrl: draft.sourceUrl ?? editor.result.contextUrl,
-        draftId: editor.draftId,
-        difficulty: form.difficulty || undefined,
-        tags: form.tags,
-        isPublic: form.isPublic,
-        imageUrl,
-        imageStorageId,
-      });
-
+      const { recipeId, imageSaved } = await save();
       onSaved();
       offerInstallLater();
       toast.success("Рецептата е запазена", {
@@ -198,7 +170,6 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
       router.push(`/recipe/${recipeId}`);
     } catch (error) {
       toast.error("Не успях да запазя рецептата", { description: errorMessage(error) });
-      setSaving(false);
     }
   };
 
@@ -282,16 +253,21 @@ export function ReviewStep({ editor, onChange, onStartOver, onSaved }: Props) {
 
       <div data-sticky-actions className="sticky bottom-16 z-10 -mx-4 border-t bg-background/95 px-4 py-3 backdrop-blur md:bottom-0">
         <OfflineNotice className="mb-3">Пиши спокойно, ще запазиш, щом се върне. Всичко е тук.</OfflineNotice>
+        <p role="status" className={cn("text-sm", editor.isSent && !isSaving && "mb-3")}>
+          {editor.isSent &&
+            !isSaving &&
+            "Рецептата може вече да е запазена. Ако я промениш и запазиш, ще стане отделна рецепта."}
+        </p>
         <div className="flex items-center gap-2">
-          <Button type="button" variant="ghost" onClick={onStartOver} disabled={saving}>
+          <Button type="button" variant="ghost" onClick={onStartOver} disabled={isSaving}>
             <RotateCcw className="h-4 w-4" /> Отначало
           </Button>
           <span className="ml-auto hidden text-sm text-muted-foreground sm:inline">
             {doneCount === required.length ? "Готова за запазване" : `${doneCount} от ${required.length} задължителни`}
           </span>
-          <Button type="button" onClick={handleSave} disabled={saving} className="ml-auto min-w-40 sm:ml-0">
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-            {saving ? "Запазвам…" : "Запази рецептата"}
+          <Button type="button" onClick={handleSave} disabled={isSaving} className="ml-auto min-w-40 sm:ml-0">
+            {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+            {isSaving ? "Запазвам…" : "Запази рецептата"}
           </Button>
         </div>
       </div>

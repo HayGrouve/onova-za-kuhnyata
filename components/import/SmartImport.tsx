@@ -159,7 +159,7 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
           kind,
           draft,
           sourcePhoto,
-          contextUrl: kind === "text" ? (textContextUrl ?? undefined) : undefined,
+          contextUrl: kind === "text" ? (textContextUrl ?? undefined) : kind === "link" ? url.trim() : undefined,
         }),
       });
       window.scrollTo({ top: 0 });
@@ -279,6 +279,9 @@ export function SmartImport({ initialUrl, initialText }: { initialUrl?: string; 
         <ReviewStep
           editor={phase.editor}
           onChange={(editor) => setPhase({ name: "review", editor })}
+          onSent={(isSent) =>
+            setPhase((now) => (now.name === "review" ? { ...now, editor: { ...now.editor, isSent } } : now))
+          }
           onStartOver={startOver}
           onSaved={() => {
             saved.current = true;

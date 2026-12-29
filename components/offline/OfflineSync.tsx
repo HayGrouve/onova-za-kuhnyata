@@ -1,8 +1,8 @@
 "use client";
 
 // Keeps the shopping list usable without a connection, from any page: saves
-// the latest list on the device, sends the changes made offline, and wipes
-// both when the person signs out or someone else signs in.
+// the latest list on the device and sends the changes made offline. Wipes both,
+// and the recipe drafts, when the person signs out or someone else signs in.
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { useAuth, useClerk } from "@clerk/nextjs";
@@ -12,10 +12,11 @@ import { ConvexError } from "convex/values";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { sessionMark, type Change } from "@/lib/offline-list";
+import { hasLeft, sessionMark, type Change } from "@/lib/offline-list";
 import { startSending } from "@/lib/offline-sender";
 import { pluralize } from "@/lib/utils";
-import { offlineStore, useOfflineState, useSavedListUse } from "@/hooks/use-shopping-list";
+import { recipeDrafts } from "@/hooks/use-recipe-draft";
+import { offlineStore, useOfflineState, useSavedListUse, useViewer } from "@/hooks/use-shopping-list";
 
 type Sent = FunctionArgs<typeof api.shoppingList.sync>["changes"][number];
 
@@ -92,6 +93,11 @@ export function OfflineSync() {
   useEffect(() => {
     if (use === "clear") offlineStore.clear();
   }, [use]);
+
+  const viewer = useViewer();
+  useEffect(() => {
+    if (viewer) recipeDrafts.sweep((owner) => hasLeft(owner, viewer));
+  });
 
   useEffect(() => {
     if (!rows || !userId || !isAuthenticated) return;

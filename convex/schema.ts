@@ -63,12 +63,17 @@ export default defineSchema({
     // AI-generated canonical names per ingredient line, used for pantry
     // matching, e.g. "200g spaghetti" -> ["spaghetti", "pasta"]
     ingredientKeys: v.optional(v.array(v.array(v.string()))),
+    // Far bigger than an ordinary recipe; see `recipesToChooseFrom` in feed.ts
+    isLarge: v.optional(v.literal(true)),
     // AI-marked amounts per ingredient line, for scaling and metric conversion,
     // e.g. "1½ cups flour" -> 1.5 cups ≈ 180 g. Lines without fall back to a parser.
     ingredientAmounts: v.optional(ingredientAmountsValidator),
   })
     .index("by_userId", ["userId"])
+    // Somebody's public recipes without reading their private ones
+    .index("by_userId_isPublic", ["userId", "isPublic"])
     .index("by_isPublic", ["isPublic"])
+    .index("by_isPublic_isLarge_userId", ["isPublic", "isLarge", "userId"])
     .index("by_storageId", ["storageId"])
     .index("by_userId_draftId", ["userId", "draftId"])
     .searchIndex("search_recipes", {

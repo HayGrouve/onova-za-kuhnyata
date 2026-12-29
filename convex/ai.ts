@@ -11,7 +11,7 @@ import { asData, generateJson } from "./gemini";
 import { Id } from "./_generated/dataModel";
 import { readableRecipeId } from "./access";
 import { AI_QUOTA, chargeDailyAiCall, rateLimitMessage, takeQuota } from "./rateLimit";
-import { readableRecipes, takeWithinBudget } from "./feed";
+import { recipesToChooseFrom, sizeMark } from "./feed";
 import { assertRoomFor, cleanItem, MAX_LIST_ITEMS } from "./shoppingList";
 import { aisleOf, categoryKeywords } from "./categories";
 import { productKey, WEEK_DAYS } from "../lib/shopping-lines";
@@ -68,7 +68,7 @@ export const getMealPlannerData = internalQuery({
   args: { userId: v.string() },
   handler: async (ctx, args) => {
     // 1. Get all accessible recipes
-    const recipes = await takeWithinBudget(readableRecipes(ctx, args.userId));
+    const recipes = await recipesToChooseFrom(ctx, args.userId);
 
     // Randomly sample up to 100 recipes to save tokens and keep it fast
     const shuffledRecipes = recipes.sort(() => 0.5 - Math.random());
@@ -106,6 +106,18 @@ export const getMealPlannerData = internalQuery({
     };
   },
 });
+
+/** The usable part of the AI's plan; null when it isn't a plan at all. */
+export function sanitizeMeals(raw: unknown) {
+  if (!Array.isArray(raw)) return null;
+  const meals = raw.flatMap((item: unknown) => {
+    const { date, mealType, recipeId } = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+    const isUsable = [date, mealType, recipeId].every((field) => typeof field === "string");
+    return isUsable ? [{ date, mealType, recipeId } as { date: string; mealType: string; recipeId: string }] : [];
+  });
+  if (meals.length < raw.length) console.warn(`Left out ${raw.length - meals.length} odd items of the AI's plan`);
+  return meals.length > 0 || raw.length === 0 ? meals.slice(0, MAX_PLANNED_MEALS) : null;
+}
 
 export const insertGeneratedMeals = internalMutation({
   args: {
@@ -205,26 +217,15 @@ Return ONLY the JSON array.
 `;
 
     // 4. Call Gemini API
-    const parsedMeals = await generateJson<
-      { date: string; mealType: string; recipeId: string }[]
-    >(prompt);
+    const newMeals = sanitizeMeals(await generateJson(prompt));
+    if (!newMeals) throw new ConvexError("Отговорът на AI не се прочете. Опитай пак.");
 
-    try {
-      // 5. Update the database securely
-      const insertedCount: number = await ctx.runMutation(internal.ai.insertGeneratedMeals, {
-        userId,
-        newMeals: parsedMeals,
-      });
-
-      return { 
-        count: insertedCount, 
-        message:
-          insertedCount === 1 ? "AI добави 1 ястие в плана." : `AI добави ${insertedCount} ястия в плана.`,
-      };
-    } catch (error) {
-      console.error("Failed to parse Gemini response:", error);
-      throw new ConvexError("Отговорът на AI не се прочете. Опитай пак.");
-    }
+    // 5. Update the database securely
+    const insertedCount: number = await ctx.runMutation(internal.ai.insertGeneratedMeals, { userId, newMeals });
+    return {
+      count: insertedCount,
+      message: insertedCount === 1 ? "AI добави 1 ястие в плана." : `AI добави ${insertedCount} ястия в плана.`,
+    };
   },
 });
 
@@ -562,9 +563,11 @@ export const saveIngredientAnalysis = internalMutation({
       recipe.ingredients.length === args.ingredients.length &&
       recipe.ingredients.every((line, i) => line === args.ingredients[i]);
     if (!unchanged) return;
+    const { ingredientKeys, ingredientAmounts } = args;
     await ctx.db.patch(args.recipeId, {
-      ingredientKeys: args.ingredientKeys,
-      ingredientAmounts: args.ingredientAmounts,
+      ingredientKeys,
+      ingredientAmounts,
+      isLarge: sizeMark({ ...recipe, ingredientKeys, ingredientAmounts }),
     });
   },
 });
@@ -625,46 +628,64 @@ export const tagRecipeIngredients = internalAction({
   },
 });
 
+/** A page of the recipes that still need tagging; `next` is null on the last one. */
 export const listRecipesMissingIngredientKeys = internalQuery({
-  args: {},
-  handler: async (ctx) => {
-    const recipes = await ctx.db.query("recipes").collect();
-    return recipes
-      .filter(
-        (r) =>
-          (r.ingredientKeys === undefined || r.ingredientAmounts === undefined) &&
-          r.ingredients.length > 0
-      )
-      .map((r) => r._id);
+  args: { cursor: v.union(v.string(), v.null()) },
+  returns: v.object({ recipeIds: v.array(v.id("recipes")), next: v.union(v.string(), v.null()) }),
+  handler: async (ctx, { cursor }) => {
+    const { page, isDone, continueCursor } = await ctx.db
+      .query("recipes")
+      .paginate({ numItems: 200, cursor, maximumBytesRead: 4 * 1024 * 1024 });
+    return {
+      recipeIds: page
+        .filter(
+          (r) => (r.ingredientKeys === undefined || r.ingredientAmounts === undefined) && r.ingredients.length > 0
+        )
+        .map((r) => r._id),
+      next: isDone ? null : continueCursor,
+    };
   },
 });
+
+/** An action may run for 30 minutes, and the last page it started can take half of that. */
+const BACKFILL_MS = 10 * MINUTE;
 
 /**
  * One-off backfill for recipes created before pantry keys or ingredient
  * amounts existed (also re-runs ones whose tagging hit the quota):
  *   npx convex run ai:backfillIngredientKeys
+ * Recipes already done are skipped, so it can be run again. A long run stops
+ * after a while and returns `next`; pass it as `cursor` to go on from there.
  */
 export const backfillIngredientKeys = internalAction({
-  args: {},
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
   handler: async (
-    ctx
-  ): Promise<{ total: number; tagged: number; failed: string[] }> => {
-    const recipeIds: Id<"recipes">[] = await ctx.runQuery(
-      internal.ai.listRecipesMissingIngredientKeys,
-      {}
-    );
+    ctx,
+    args
+  ): Promise<{ total: number; tagged: number; failed: string[]; next: string | null }> => {
+    const startedAt = Date.now();
+    let total = 0;
     let tagged = 0;
     const failed: string[] = [];
-    // Sequential on purpose to stay well under Gemini rate limits
-    for (const recipeId of recipeIds) {
-      try {
-        if (await ctx.runAction(internal.ai.tagRecipeIngredients, { recipeId, once: true })) tagged++;
-        else failed.push(recipeId);
-      } catch (error) {
-        console.error("Failed to tag recipe", recipeId, error);
-        failed.push(recipeId);
+    let cursor = args.cursor ?? null;
+    do {
+      const page: { recipeIds: Id<"recipes">[]; next: string | null } = await ctx.runQuery(
+        internal.ai.listRecipesMissingIngredientKeys,
+        { cursor }
+      );
+      total += page.recipeIds.length;
+      // Sequential on purpose to stay well under Gemini rate limits
+      for (const recipeId of page.recipeIds) {
+        try {
+          if (await ctx.runAction(internal.ai.tagRecipeIngredients, { recipeId, once: true })) tagged++;
+          else failed.push(recipeId);
+        } catch (error) {
+          console.error("Failed to tag recipe", recipeId, error);
+          failed.push(recipeId);
+        }
       }
-    }
-    return { total: recipeIds.length, tagged, failed };
+      cursor = page.next;
+    } while (cursor && Date.now() - startedAt < BACKFILL_MS);
+    return { total, tagged, failed, next: cursor };
   },
 });

@@ -20,11 +20,13 @@ export function asData(value: unknown) {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
-async function callGemini(
-  apiKey: string,
-  parts: GeminiPart[],
-  { timeoutMs = GEMINI_TIMEOUT_MS, thinking }: GeminiOptions = {}
-) {
+async function callGemini(parts: GeminiPart[], { timeoutMs = GEMINI_TIMEOUT_MS, thinking }: GeminiOptions = {}) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    // For us, in the logs; trying again won't help the person
+    console.error("GEMINI_API_KEY is not set on this Convex deployment.");
+    throw new ConvexError("AI не работи в момента. Всичко останало е на линия.");
+  }
   let response: Response;
   try {
     response = await fetch(
@@ -60,14 +62,7 @@ async function callGemini(
  * Only usable from actions (it performs a network request).
  */
 export async function generateJson<T = unknown>(prompt: string, options?: GeminiOptions): Promise<T> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new ConvexError(
-      "GEMINI_API_KEY environment variable not set. Please add it to your Convex dashboard."
-    );
-  }
-
-  const text = await callGemini(apiKey, [{ text: prompt }], options);
+  const text = await callGemini([{ text: prompt }], options);
   try {
     return JSON.parse(text) as T;
   } catch (error) {
@@ -87,12 +82,7 @@ export type GeminiPart =
 export async function generateJsonFromParts<T = unknown>(
   parts: GeminiPart[]
 ): Promise<T> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new ConvexError("GEMINI_API_KEY environment variable not set.");
-  }
-
-  const text = await callGemini(apiKey, parts);
+  const text = await callGemini(parts);
   try {
     return JSON.parse(text) as T;
   } catch {

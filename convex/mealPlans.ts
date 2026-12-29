@@ -4,7 +4,7 @@ import { canReadRecipe } from "./access";
 import { RECIPE_LIMITS } from "../lib/constants";
 import { plannedAmount, validScale } from "../lib/portions";
 import { WEEK_DAYS } from "../lib/shopping-lines";
-import { readableRecipes, takeWithinBudget } from "./feed";
+import { recipesToChooseFrom } from "./feed";
 import { getUserId, requireUserId } from "./lib/auth";
 
 const MEAL_TYPES = ["breakfast", "lunch", "dinner"];
@@ -122,7 +122,7 @@ export const autoGenerate = mutation({
   args: {},
   handler: async (ctx) => {
     const userId = await requireUserId(ctx);
-    const recipes = await takeWithinBudget(readableRecipes(ctx, userId));
+    const recipes = await recipesToChooseFrom(ctx, userId);
 
     if (recipes.length === 0) {
       return {

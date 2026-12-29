@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
+import { wholeExport } from "../lib/export-data";
 
 const modules = import.meta.glob("./**/*.ts");
 const ME = { subject: "user_me", name: "Мария", tokenIdentifier: "test|user_me" };
@@ -184,3 +185,35 @@ test("the export names someone else's saved recipe only while you can read it", 
   const data = await t.withIdentity(ME).query(api.accountDeletion.exportMyData, {});
   expect(data.favorites.find((f) => f.recipeId === other.recipeIds[0])?.title).toBeNull();
 });
+
+test("an export too big for one read is fetched whole, part by part", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  // The largest recipes allowed: about 460 KB each
+  const steps = Array.from({ length: 100 }, () => "я".repeat(2000));
+  for (let from = 0; from < 40; from += 10) {
+    await t.run(async (ctx) => {
+      for (let i = from; i < from + 10; i++) {
+        const recipe = { title: `Голяма ${i}`, description: "", ingredients: ["вода"], steps, storageId: "", isPublic: true };
+        await ctx.db.insert("recipes", { ...recipe, userId: ME.subject });
+        const recipeId = await ctx.db.insert("recipes", { ...recipe, userId: OTHER.subject });
+        await ctx.db.insert("favorites", { userId: ME.subject, recipeId });
+      }
+    });
+  }
+  const me = t.withIdentity(ME);
+  const first = await me.query(api.accountDeletion.exportMyData, {});
+  expect(first.more?.parts).toEqual(["recipes", "favorites"]);
+  expect(first.recipes.length).toBeLessThan(40);
+
+  const readPage = (part: "recipes" | "favorites" | "removedItems" | "mealPlans", cursor: string | null) =>
+    me.query(api.accountDeletion.exportMyDataPage, { part, cursor });
+  const data = await wholeExport(first, readPage);
+  expect(data).not.toHaveProperty("more");
+  expect(data.recipes.map((r) => r.title)).toEqual(Array.from({ length: 40 }, (_, i) => `Голяма ${i}`));
+  expect(data.favorites.map((f) => f.title)).toEqual(Array.from({ length: 40 }, (_, i) => `Голяма ${i}`));
+
+  // Someone else's cursor gives away nothing of mine
+  const { next } = await readPage("recipes", null);
+  const theirs = await t.withIdentity({ ...OTHER, subject: "user_third" }).query(api.accountDeletion.exportMyDataPage, { part: "recipes", cursor: next });
+  expect(theirs.rows).toEqual([]);
+}, 20_000);

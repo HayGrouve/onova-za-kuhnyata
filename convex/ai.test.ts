@@ -111,6 +111,50 @@ describe("Подреди", () => {
   });
 });
 
+describe("the AI's week", () => {
+  async function plan(answer: (id: string) => unknown) {
+    const t = convexTest(schema, modules);
+    const recipeId = await t.run((ctx) =>
+      ctx.db.insert("recipes", {
+        userId: USER.subject, title: "Супа", description: "", ingredients: ["вода"], steps: ["Свари."], storageId: "",
+      })
+    );
+    gemini(() => answer(recipeId));
+    const user = t.withIdentity(USER);
+    return { run: () => user.action(api.ai.generateMealPlanWithAI, {}), week: () => user.query(api.mealPlans.getWeek, {}) };
+  }
+
+  test("an odd item is left out and the rest is planned", async () => {
+    const { run, week } = await plan((recipeId) => [
+      { date: "Monday", mealType: "dinner", recipeId, reason: "вкусно е" },
+      { date: "Tuesday", mealType: "dinner", recipeId: null },
+      { date: "Wednesday", mealType: "dinner" },
+      null,
+      "Thursday",
+      { date: "Someday", mealType: "dinner", recipeId },
+      { date: "Friday", mealType: "Lunch", recipeId },
+    ]);
+    expect(await run()).toEqual({ count: 2, message: "AI добави 2 ястия в плана." });
+    expect((await week()).map((meal) => [meal.date, meal.mealType])).toEqual([["Friday", "lunch"], ["Monday", "dinner"]]);
+  });
+
+  test("an answer that isn't a plan says so", async () => {
+    for (const nonsense of [{ error: "не мога" }, "понеделник", [null, 5]]) {
+      const { run, week } = await plan(() => nonsense);
+      await expect(run()).rejects.toThrow("не се прочете");
+      expect(await week()).toEqual([]);
+    }
+  });
+
+  test("without a key for Gemini the message is ours and in Bulgarian", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "");
+    const { run } = await plan(() => []);
+    const message = String(await run().catch((error) => error.data));
+    expect(message).toMatch(/^AI не работи в момента/);
+    expect(message).not.toMatch(/GEMINI|environment|key/i);
+  });
+});
+
 describe("ingredient tagging", () => {
   const good = () => [{ keys: ["вода"], amounts: [] }];
   async function withRecipe() {
@@ -148,10 +192,29 @@ describe("ingredient tagging", () => {
     const prompts = gemini(timeout);
     const { t, recipeId } = await withRecipe();
     const result = await t.action(internal.ai.backfillIngredientKeys, {});
-    expect(result).toEqual({ total: 1, tagged: 0, failed: [recipeId] });
+    expect(result).toEqual({ total: 1, tagged: 0, failed: [recipeId], next: null });
     expect(prompts).toHaveLength(1);
   });
 });
+
+test("the tagging backfill goes through every recipe and can go on from a cursor", async () => {
+  gemini(() => [{ keys: ["вода"], amounts: [] }]);
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const steps = Array.from({ length: 100 }, () => "я".repeat(2000));
+  for (let batch = 0; batch < 4; batch++) {
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 10; i++) {
+        await ctx.db.insert("recipes", { userId: "a", title: "Супа", description: "", ingredients: ["вода"], steps, storageId: "" });
+      }
+    });
+  }
+  const { next } = await t.query(internal.ai.listRecipesMissingIngredientKeys, { cursor: null });
+  expect(next).not.toBeNull();
+  const rest = await t.action(internal.ai.backfillIngredientKeys, { cursor: next });
+  expect(rest).toMatchObject({ tagged: rest.total, failed: [], next: null });
+  const all = await t.action(internal.ai.backfillIngredientKeys, {});
+  expect(all.tagged + rest.tagged).toBe(40);
+}, 20_000);
 
 describe("the shared daily limit", () => {
   test("stops every AI call for everyone, and starts afresh the next day", async () => {

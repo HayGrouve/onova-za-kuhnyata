@@ -77,10 +77,19 @@ function foldEnglish(word: string): string {
   return word;
 }
 
+/** Recipes repeat the same few hundred words, and folding one takes a dozen patterns. */
+const folded = new Map<string, string>();
+const MAX_FOLDED = 5000;
+
 /** The stem all forms of a word share: "картофите", "картофи" and "картоф" fold alike. */
 export function foldWord(word: string): string {
+  const known = folded.get(word);
+  if (known !== undefined) return known;
   const w = normalise(word.trim());
-  return /[а-я]/.test(w) ? foldBulgarian(w) : foldEnglish(w);
+  const stem = /[а-я]/.test(w) ? foldBulgarian(w) : foldEnglish(w);
+  if (folded.size >= MAX_FOLDED) folded.clear();
+  folded.set(word, stem);
+  return stem;
 }
 
 // --- Words that don't name the product ----------------------------------------
@@ -224,10 +233,15 @@ export function ingredientWords(phrase: string): string[] {
  * ("малко", "2 с.л.") matches nothing.
  */
 export function phraseMatches(product: string, line: string): boolean {
-  const wanted = ingredientParts(product);
-  if (wanted.length === 0) return false;
-  const parts = ingredientParts(line);
-  return wanted.every((words) => parts.some((part) => words.every((w) => part.includes(w))));
+  return partsMatch(ingredientParts(product), ingredientParts(line));
+}
+
+/** `phraseMatches` for phrases already read by `ingredientParts`, to compare many without reading each again. */
+export function partsMatch(product: string[][], line: string[][]): boolean {
+  return (
+    product.length > 0 &&
+    product.every((words) => line.some((part) => words.every((w) => part.includes(w))))
+  );
 }
 
 /** Whether two phrases name the same product, whatever the amount and form. */

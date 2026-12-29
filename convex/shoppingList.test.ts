@@ -281,6 +281,22 @@ describe("sync", () => {
     expect((await user.query(api.shoppingList.list, {}))[0].checkedAt).toBeLessThanOrEqual(Date.now());
   });
 
+  test("a tick counts from when it was made, also when it changes nothing", async () => {
+    const user = convexTest(schema, modules).withIdentity(USER);
+    const [milk] = await user.mutation(api.shoppingList.addBatch, { ingredients: ["мляко"] });
+    const check = (isChecked: boolean, at: number) =>
+      user.mutation(api.shoppingList.sync, { changes: [{ kind: "check", items: [milk], isChecked, at }] });
+    const now = Date.now();
+    await check(true, now - 60_000); // the laptop
+    await check(true, now - 10_000); // the phone, ticked already
+    await check(false, now - 30_000); // the tablet, back online, from before the phone
+    expect((await user.query(api.shoppingList.list, {}))[0]).toMatchObject({ isChecked: true, checkedAt: now - 10_000 });
+    // Sent again after a lost answer, nothing changes
+    await check(true, now - 10_000);
+    await check(false, now - 5_000);
+    expect((await user.query(api.shoppingList.list, {}))[0].isChecked).toBe(false);
+  });
+
   test("an item deleted elsewhere doesn't come back when its lost answer is retried", async () => {
     const t = convexTest(schema, modules);
     const user = t.withIdentity(USER);

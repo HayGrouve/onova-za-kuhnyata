@@ -497,7 +497,12 @@ export const sync = mutation({
         if (change.kind === "remove") {
           await deleteRow(ctx, row);
           count--;
-        } else if ((row.checkedAt ?? 0) <= at && row.isChecked !== change.isChecked) {
+          continue;
+        }
+        const isLater = at > (row.checkedAt ?? 0);
+        // The time is kept even when the tick is already so, or an older
+        // change that arrives after this one would win
+        if (isLater || (at === row.checkedAt && row.isChecked !== change.isChecked)) {
           await ctx.db.patch(row._id, { isChecked: change.isChecked, checkedAt: at });
         }
       }

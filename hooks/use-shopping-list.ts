@@ -14,6 +14,7 @@ import {
   type ListItem,
   type NewItem,
   type OfflineState,
+  type Viewer,
 } from "@/lib/offline-list";
 
 function browserStorage() {
@@ -54,18 +55,19 @@ function useIsLate(oldestId: string | undefined) {
   return !!oldestId && lateId === oldestId;
 }
 
-/** What to do with the list saved on this device; see `savedListFor`. */
-export function useSavedListUse(state: OfflineState) {
+/** Who is here, as far as this device can tell; null before hydration, when there is no cookie to look at. */
+export function useViewer(): Viewer | null {
   const { isLoaded, userId } = useAuth();
   const isOnline = useSyncExternalStore(subscribeToNetwork, () => navigator.onLine, () => true);
-  // Nothing is shown before hydration, when there is no cookie to look at
   const isClient = useSyncExternalStore(() => () => {}, () => true, () => false);
-  if (!isClient) return "hide";
-  return savedListFor(state, {
-    userId: isLoaded ? (userId ?? null) : undefined,
-    session: sessionMark(document.cookie),
-    isOnline,
-  });
+  if (!isClient) return null;
+  return { userId: isLoaded ? (userId ?? null) : undefined, session: sessionMark(document.cookie), isOnline };
+}
+
+/** What to do with the list saved on this device; see `savedListFor`. */
+export function useSavedListUse(state: OfflineState) {
+  const viewer = useViewer();
+  return viewer ? savedListFor(state, viewer) : "hide";
 }
 
 /** Whose list this device changes now: the person signed in, or the saved list's owner. */

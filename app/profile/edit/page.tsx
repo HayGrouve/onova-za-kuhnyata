@@ -15,7 +15,9 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { PRIVACY_URL } from "@/lib/legal";
 import { errorText } from "@/lib/error-text";
+import { wholeExport } from "@/lib/export-data";
 import { logFailure, useOnline, useOnlineMutation } from "@/hooks/use-online";
+import { recipeDrafts } from "@/hooks/use-recipe-draft";
 import { offlineStore } from "@/hooks/use-shopping-list";
 import { LoadingOrOffline } from "@/components/offline/NoConnection";
 import { OfflineNotice } from "@/components/offline/OfflineNotice";
@@ -49,8 +51,9 @@ export default function SettingsPage() {
   // one (you stay signed in) and land on an empty Кухнята.
   useEffect(() => {
     if (!isErasing || user !== null) return;
-    // The copy of the list kept on this device goes too
+    // What is kept on this device goes too
     offlineStore.clear();
+    recipeDrafts.clear();
     void storeUser().finally(() => {
       toast.success("Данните ти са изтрити.");
       router.replace("/");
@@ -60,7 +63,10 @@ export default function SettingsPage() {
   const handleExport = async () => {
     setIsExporting(true);
     try {
-      const data = await online(() => convex.query(api.accountDeletion.exportMyData, {}), "repeat");
+      const first = await online(() => convex.query(api.accountDeletion.exportMyData, {}), "repeat");
+      const data = await wholeExport(first, (part, cursor) =>
+        online(() => convex.query(api.accountDeletion.exportMyDataPage, { part, cursor }), "repeat")
+      );
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
